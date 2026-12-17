@@ -21,7 +21,7 @@ export interface LLMProvider {
 	generateJsonRaw(options: GenerateTextOptions): Promise<string>;
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-pro";
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
 class GeminiLLMProvider implements LLMProvider {
 	readonly name = "gemini";
