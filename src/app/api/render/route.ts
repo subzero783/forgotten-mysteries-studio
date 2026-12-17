@@ -1,123 +1,216 @@
+import crypto from "node:crypto";
 import {
-  addBundleToSandbox,
-  createSandbox,
-  renderMediaOnVercel,
-  uploadToVercelBlob,
+	addBundleToSandbox,
+	createSandbox,
+	renderMediaOnVercel,
 } from "@remotion/vercel";
-import { waitUntil } from "@vercel/functions";
-import { COMP_NAME } from "../../../../types/constants";
-import { RenderRequest } from "../../../../types/schema";
+import type { Sandbox } from "@vercel/sandbox";
+import { NextResponse } from "next/server";
+import { connectToDatabase } from "@/lib/db/mongodb";
+import { mirrorRemoteUrlToBlob } from "@/lib/services/blob";
 import {
-  bundleRemotionProject,
-  formatSSE,
-  type RenderProgress,
-} from "./helpers";
+	buildDocumentaryPropsFromEpisode,
+	DOCUMENTARY_COMPOSITION_ID,
+	StartRenderRequestSchema,
+	validateEpisodeRenderReadiness,
+} from "@/lib/validation/render";
+import { Episode } from "@/models/Episode";
+import { bundleRemotionProject } from "./helpers";
 import { restoreSnapshot } from "./restore-snapshot";
 
+export const maxDuration = 300;
+
+function inferArchivalExtension(
+	sourceUrl: string,
+	visualSource: string,
+): { ext: string; contentTypeFallback: string } {
+	try {
+		const pathname = new URL(sourceUrl).pathname.toLowerCase();
+		if (pathname.endsWith(".mp4")) {
+			return { ext: "mp4", contentTypeFallback: "video/mp4" };
+		}
+		if (pathname.endsWith(".webm")) {
+			return { ext: "webm", contentTypeFallback: "video/webm" };
+		}
+		if (pathname.endsWith(".png")) {
+			return { ext: "png", contentTypeFallback: "image/png" };
+		}
+		if (pathname.endsWith(".webp")) {
+			return { ext: "webp", contentTypeFallback: "image/webp" };
+		}
+		if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) {
+			return { ext: "jpg", contentTypeFallback: "image/jpeg" };
+		}
+	} catch {
+		// Fall back to visualSource
+	}
+
+	if (visualSource === "ARCHIVAL_VIDEO" || visualSource === "GOOGLE_FLOW_HERO") {
+		return { ext: "mp4", contentTypeFallback: "video/mp4" };
+	}
+	return { ext: "jpg", contentTypeFallback: "image/jpeg" };
+}
+
+/**
+ * POST /api/render
+ * Validates episode render readiness, mirrors any uncached selected archival assets
+ * to Vercel Blob, and kicks off a detached @remotion/vercel Sandbox render of
+ * ForgottenMysteriesDoc outputting directly to Vercel Blob.
+ */
 export async function POST(req: Request) {
-  const encoder = new TextEncoder();
-  const stream = new TransformStream();
-  const writer = stream.writable.getWriter();
+	const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+	if (!blobToken) {
+		return NextResponse.json(
+			{
+				error:
+					"BLOB_READ_WRITE_TOKEN is not set. Add it to .env.local (see .env.example).",
+			},
+			{ status: 500 },
+		);
+	}
 
-  const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
-  if (!blobToken) {
-    throw new Error(
-      'BLOB_READ_WRITE_TOKEN is not set. To fix this, go to vercel.com, log in, select Storage, click "Create Database", select "Blob", link it to your project, then add BLOB_READ_WRITE_TOKEN to your .env file.',
-    );
-  }
+	let rawBody: unknown;
+	try {
+		rawBody = await req.json();
+	} catch {
+		return NextResponse.json(
+			{ error: "Invalid JSON request body" },
+			{ status: 400 },
+		);
+	}
 
-  const payload = await req.json();
-  const body = RenderRequest.parse(payload);
+	const parsed = StartRenderRequestSchema.safeParse(rawBody);
+	if (!parsed.success) {
+		return NextResponse.json(
+			{ error: "Validation failed", details: parsed.error.issues },
+			{ status: 400 },
+		);
+	}
 
-  const send = async (message: RenderProgress) => {
-    await writer.write(encoder.encode(formatSSE(message)));
-  };
+	const { episodeId } = parsed.data;
+	await connectToDatabase();
 
-  const runRender = async () => {
-    await send({ type: "phase", phase: "Creating sandbox...", progress: 0 });
-    const sandbox = process.env.VERCEL
-      ? await restoreSnapshot()
-      : await createSandbox({
-          onProgress: async ({ progress, message }) => {
-            await send({
-              type: "phase",
-              phase: message,
-              progress,
-              subtitle: "This is only needed during development.",
-            });
-          },
-        });
+	const episode = await Episode.findById(episodeId);
+	if (!episode) {
+		return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+	}
 
-    try {
-      if (!process.env.VERCEL) {
-        bundleRemotionProject(".remotion");
-        await addBundleToSandbox({ sandbox, bundleDir: ".remotion" });
-      }
+	const readiness = validateEpisodeRenderReadiness(episode);
+	if (!readiness.ready) {
+		return NextResponse.json(
+			{
+				error: "Episode is not ready for rendering",
+				issues: readiness.issues,
+			},
+			{ status: 400 },
+		);
+	}
 
-      const { sandboxFilePath, contentType } = await renderMediaOnVercel({
-        sandbox,
-        compositionId: COMP_NAME,
-        inputProps: body.inputProps,
-        onProgress: async (update) => {
-          switch (update.stage) {
-            case "opening-browser":
-              await send({
-                type: "phase",
-                phase: "Opening browser...",
-                progress: update.overallProgress,
-              });
-              break;
-            case "selecting-composition":
-              await send({
-                type: "phase",
-                phase: "Selecting composition...",
-                progress: update.overallProgress,
-              });
-              break;
-            case "render-progress":
-              await send({
-                type: "phase",
-                phase: "Rendering video...",
-                progress: update.overallProgress,
-              });
-              break;
-            default:
-              break;
-          }
-        },
-      });
+	// Pre-flight archival mirroring: cache any uncached selected archival URLs into Vercel Blob
+	let mirroredArchivalCount = 0;
+	if (readiness.uncachedArchivalBeatIndices.length > 0) {
+		try {
+			for (const beatIndex of readiness.uncachedArchivalBeatIndices) {
+				const beat = episode.beats.find((b) => b.beatIndex === beatIndex);
+				if (!beat || !beat.selectedAssetUrl || beat.cachedBlobUrl) continue;
 
-      await send({
-        type: "phase",
-        phase: "Uploading video...",
-        progress: 1,
-      });
+				const urlHash = crypto
+					.createHash("sha256")
+					.update(beat.selectedAssetUrl)
+					.digest("hex")
+					.slice(0, 10);
+				const { ext, contentTypeFallback } = inferArchivalExtension(
+					beat.selectedAssetUrl,
+					beat.visualSource,
+				);
 
-      const { url, size } = await uploadToVercelBlob({
-        sandbox,
-        sandboxFilePath,
-        contentType,
-        blobToken,
-        access: "public",
-      });
+				const mirrored = await mirrorRemoteUrlToBlob({
+					sourceUrl: beat.selectedAssetUrl,
+					pathname: `episodes/${episodeId}/archival-beat-${beatIndex}-${urlHash}.${ext}`,
+					contentTypeFallback,
+					multipart: true,
+				});
 
-      await send({ type: "done", url, size });
-    } catch (err) {
-      console.log(err);
-      await send({ type: "error", message: (err as Error).message });
-    } finally {
-      await sandbox?.stop().catch(() => {});
-      await writer.close();
-    }
-  };
+				beat.cachedBlobUrl = mirrored.blobUrl;
+				mirroredArchivalCount += 1;
+			}
+			await episode.save();
+		} catch (mirrorErr) {
+			const msg =
+				mirrorErr instanceof Error
+					? mirrorErr.message
+					: "Pre-flight archival Blob mirroring failed";
+			return NextResponse.json(
+				{ error: `Pre-flight archival mirroring failed: ${msg}` },
+				{ status: 500 },
+			);
+		}
+	}
 
-  waitUntil(runRender());
+	const inputProps = buildDocumentaryPropsFromEpisode(episode);
+	let sandbox: Sandbox | null = null;
 
-  return new Response(stream.readable, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    },
-  });
+	try {
+		sandbox = process.env.VERCEL
+			? await restoreSnapshot()
+			: await createSandbox();
+
+		if (!process.env.VERCEL) {
+			bundleRemotionProject(".remotion");
+			await addBundleToSandbox({ sandbox, bundleDir: ".remotion" });
+		}
+
+		const blobPath = `episodes/${episodeId}/final-${Date.now()}.mp4`;
+
+		const { sandboxId, cmdId } = await renderMediaOnVercel({
+			sandbox,
+			compositionId: DOCUMENTARY_COMPOSITION_ID,
+			inputProps,
+			detached: true,
+			codec: "h264",
+			audioCodec: "aac",
+			vercelBlob: {
+				blobToken,
+				access: "public",
+				blobPath,
+			},
+		});
+
+		episode.render = {
+			sandboxId,
+			cmdId,
+			progress: 0,
+			stage: "STARTING",
+			outputBlobUrl: episode.render.outputBlobUrl,
+			error: null,
+			startedAt: new Date(),
+			completedAt: null,
+		};
+		episode.status = "RENDERING";
+		episode.lastError = null;
+		await episode.save();
+
+		return NextResponse.json(
+			{
+				episode,
+				sandboxId,
+				cmdId,
+				mirroredArchivalCount,
+			},
+			{ status: 202 },
+		);
+	} catch (error) {
+		if (sandbox) {
+			await sandbox.stop().catch(() => {});
+		}
+		const message =
+			error instanceof Error ? error.message : "Failed to start Vercel render";
+		episode.render.stage = "ERROR";
+		episode.render.error = message;
+		episode.status = "FAILED";
+		episode.lastError = `Render start failed: ${message}`;
+		await episode.save().catch(() => {});
+
+		return NextResponse.json({ error: message }, { status: 500 });
+	}
 }

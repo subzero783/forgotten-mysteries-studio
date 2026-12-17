@@ -58,6 +58,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "tsx --test \"src/**/*.test.ts\"",
+    "bundle:remotion": "remotion bundle --out-dir ./.remotion",
     "remotion": "remotion studio",
     "create-snapshot": "bun create-snapshot.ts",
     "render": "remotion render"

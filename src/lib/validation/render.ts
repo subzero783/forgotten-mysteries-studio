@@ -6,6 +6,11 @@ import {
 	VisualSourceSchema,
 } from "./pipeline";
 
+export const DOCUMENTARY_COMPOSITION_ID = "ForgottenMysteriesDoc";
+export const DOCUMENTARY_FPS = 30;
+export const DOCUMENTARY_WIDTH = 1920;
+export const DOCUMENTARY_HEIGHT = 1080;
+
 export const DocumentaryBeatPropSchema = z.object({
 	beatIndex: z.number().int().nonnegative(),
 	sectionName: z.string(),
@@ -16,24 +21,29 @@ export const DocumentaryBeatPropSchema = z.object({
 	avatarLayout: AvatarLayoutSchema,
 	lowerThirdText: z.string().nullable(),
 	kenBurnsMotion: KenBurnsMotionSchema,
-	assetUrl: z.string().url().nullable(),
+	selectedAssetUrl: z.string().url().nullable(),
+	cachedBlobUrl: z.string().url().nullable(),
+	mediaType: z.enum(["image", "video"]).optional(),
 	startFrame: z.number().int().nonnegative(),
 	endFrame: z.number().int().positive(),
 });
 export type DocumentaryBeatProp = z.infer<typeof DocumentaryBeatPropSchema>;
 
-export const DocumentaryCompositionPropsSchema = z.object({
-	episodeId: z.string(),
-	title: z.string(),
+export const DocumentaryPropsSchema = z.object({
+	episodeId: z.string().min(1),
+	title: z.string().min(1),
 	fps: z.literal(30),
-	durationInFrames: z.number().int().positive(),
-	heygenVideoUrl: z.string().url(),
+	durationSeconds: z.number().nonnegative().optional(),
+	heygenBlobUrl: z.string().url(),
 	ambientAudioUrl: z.string().url().nullable().optional(),
+	sfxMap: z.record(z.string(), z.string()).optional(),
 	beats: z.array(DocumentaryBeatPropSchema).min(1),
 });
-export type DocumentaryCompositionProps = z.infer<
-	typeof DocumentaryCompositionPropsSchema
->;
+export type DocumentaryProps = z.infer<typeof DocumentaryPropsSchema>;
+
+// Alias retained for backwards compatibility
+export const DocumentaryCompositionPropsSchema = DocumentaryPropsSchema;
+export type DocumentaryCompositionProps = DocumentaryProps;
 
 export const StartRenderRequestSchema = z.object({
 	episodeId: ObjectIdSchema,
@@ -44,3 +54,222 @@ export const RenderProgressQuerySchema = z.object({
 	episodeId: ObjectIdSchema,
 });
 export type RenderProgressQuery = z.infer<typeof RenderProgressQuerySchema>;
+
+/**
+ * Calculates the composition durationInFrames from aligned beats,
+ * falling back to Math.max(30, Math.ceil(durationSeconds * 30)).
+ */
+export function calculateDocumentaryDurationInFrames(
+	props: Pick<DocumentaryProps, "beats" | "durationSeconds">,
+): number {
+	const lastBeatEnd = props.beats.reduce(
+		(maxEnd, beat) => (beat.endFrame > maxEnd ? beat.endFrame : maxEnd),
+		0,
+	);
+	if (lastBeatEnd > 0) {
+		return lastBeatEnd;
+	}
+	const fallbackSeconds =
+		typeof props.durationSeconds === "number" &&
+		Number.isFinite(props.durationSeconds) &&
+		props.durationSeconds > 0
+			? props.durationSeconds
+			: 1;
+	return Math.max(30, Math.ceil(fallbackSeconds * DOCUMENTARY_FPS));
+}
+
+export interface ReadinessEpisodeInput {
+	_id?: unknown;
+	title: string;
+	heygen: {
+		blobUrl: string | null;
+		durationSeconds: number | null;
+	};
+	beats: Array<{
+		beatIndex: number;
+		sectionName: string;
+		narratorText: string;
+		sfxCue: string | null;
+		mood: string;
+		visualSource: "AVATAR" | "ARCHIVAL_VIDEO" | "ARCHIVAL_IMAGE" | "GOOGLE_FLOW_HERO";
+		avatarLayout: "FULLSCREEN" | "PIP_CORNER" | "NONE";
+		lowerThirdText: string | null;
+		kenBurnsMotion:
+			| "SLOW_ZOOM_IN"
+			| "SLOW_ZOOM_OUT"
+			| "PAN_LEFT"
+			| "PAN_RIGHT"
+			| "STATIC";
+		candidates?: Array<{ url: string; mediaType: "image" | "video" }>;
+		selectedAssetUrl: string | null;
+		cachedBlobUrl: string | null;
+		startFrame: number;
+		endFrame: number;
+	}>;
+}
+
+export interface EpisodeRenderReadinessResult {
+	ready: boolean;
+	issues: string[];
+	uncachedArchivalBeatIndices: number[];
+}
+
+function isHttpsUrl(value: string | null | undefined): value is string {
+	if (!value) return false;
+	try {
+		return new URL(value).protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Validates that an episode is completely ready for Remotion rendering:
+ * - HeyGen Blob URL exists
+ * - Beats are aligned with contiguous 30fps frames (0-start, zero gaps/overlaps)
+ * - Every ARCHIVAL_* and GOOGLE_FLOW_HERO beat has a selected asset
+ * Also reports which archival beats still need pre-flight mirroring to Vercel Blob.
+ */
+export function validateEpisodeRenderReadiness(
+	episode: ReadinessEpisodeInput,
+): EpisodeRenderReadinessResult {
+	const issues: string[] = [];
+	const uncachedArchivalBeatIndices: number[] = [];
+
+	if (!isHttpsUrl(episode.heygen.blobUrl)) {
+		issues.push(
+			"HeyGen avatar video is not mirrored to Vercel Blob yet (heygen.blobUrl missing).",
+		);
+	}
+
+	if (!episode.beats || episode.beats.length === 0) {
+		issues.push("Episode has no Step 4 visual beats.");
+		return { ready: false, issues, uncachedArchivalBeatIndices };
+	}
+
+	const sortedBeats = [...episode.beats].sort(
+		(a, b) => a.beatIndex - b.beatIndex,
+	);
+
+	if (sortedBeats[0].startFrame !== 0) {
+		issues.push(
+			`Beat 0 must start at frame 0 (found startFrame=${sortedBeats[0].startFrame}). Run alignment first.`,
+		);
+	}
+
+	for (let i = 0; i < sortedBeats.length; i++) {
+		const beat = sortedBeats[i];
+		if (beat.endFrame <= beat.startFrame) {
+			issues.push(
+				`Beat #${beat.beatIndex} has invalid frame range (${beat.startFrame}..${beat.endFrame}). Run alignment first.`,
+			);
+		}
+		if (i > 0 && beat.startFrame !== sortedBeats[i - 1].endFrame) {
+			issues.push(
+				`Frame gap/overlap detected between beat #${sortedBeats[i - 1].beatIndex} (endFrame=${sortedBeats[i - 1].endFrame}) and beat #${beat.beatIndex} (startFrame=${beat.startFrame}).`,
+			);
+		}
+
+		const effectiveAsset = beat.cachedBlobUrl ?? beat.selectedAssetUrl;
+		if (beat.visualSource === "GOOGLE_FLOW_HERO") {
+			if (!isHttpsUrl(effectiveAsset)) {
+				issues.push(
+					`Google Flow Hero beat #${beat.beatIndex} ("${beat.sectionName}") is missing an uploaded .mp4 clip.`,
+				);
+			}
+		} else if (
+			beat.visualSource === "ARCHIVAL_IMAGE" ||
+			beat.visualSource === "ARCHIVAL_VIDEO"
+		) {
+			if (!isHttpsUrl(effectiveAsset)) {
+				issues.push(
+					`Archival beat #${beat.beatIndex} ("${beat.sectionName}") has no selected asset URL.`,
+				);
+			} else if (
+				!isHttpsUrl(beat.cachedBlobUrl) &&
+				isHttpsUrl(beat.selectedAssetUrl)
+			) {
+				uncachedArchivalBeatIndices.push(beat.beatIndex);
+			}
+		}
+	}
+
+	return {
+		ready: issues.length === 0,
+		issues,
+		uncachedArchivalBeatIndices,
+	};
+}
+
+function inferBeatMediaType(
+	beat: ReadinessEpisodeInput["beats"][number],
+): "image" | "video" {
+	if (beat.visualSource === "GOOGLE_FLOW_HERO") return "video";
+	const url = beat.cachedBlobUrl ?? beat.selectedAssetUrl ?? "";
+	const matchedCandidate = beat.candidates?.find(
+		(c) => c.url === beat.selectedAssetUrl,
+	);
+	if (matchedCandidate) return matchedCandidate.mediaType;
+
+	const lower = url.toLowerCase();
+	if (lower.includes(".mp4") || lower.includes(".webm") || lower.includes(".mov")) {
+		return "video";
+	}
+	if (beat.visualSource === "ARCHIVAL_VIDEO") {
+		// LoC/Wikimedia may serve high-res stills even when Step 4 requested video
+		if (
+			lower.includes(".jpg") ||
+			lower.includes(".jpeg") ||
+			lower.includes(".png") ||
+			lower.includes(".webp")
+		) {
+			return "image";
+		}
+		return "video";
+	}
+	return "image";
+}
+
+/**
+ * Builds Zod-validated DocumentaryProps from an Episode document for both
+ * @remotion/player and @remotion/vercel rendering.
+ */
+export function buildDocumentaryPropsFromEpisode(
+	episode: ReadinessEpisodeInput,
+	options?: {
+		ambientAudioUrl?: string | null;
+		sfxMap?: Record<string, string>;
+	},
+): DocumentaryProps {
+	const sortedBeats = [...episode.beats].sort(
+		(a, b) => a.beatIndex - b.beatIndex,
+	);
+
+	const rawProps = {
+		episodeId: String(episode._id ?? "preview"),
+		title: episode.title,
+		fps: 30 as const,
+		durationSeconds: episode.heygen.durationSeconds ?? undefined,
+		heygenBlobUrl: episode.heygen.blobUrl ?? "",
+		ambientAudioUrl: options?.ambientAudioUrl ?? null,
+		sfxMap: options?.sfxMap,
+		beats: sortedBeats.map((beat) => ({
+			beatIndex: beat.beatIndex,
+			sectionName: beat.sectionName,
+			narratorText: beat.narratorText,
+			sfxCue: beat.sfxCue,
+			mood: beat.mood,
+			visualSource: beat.visualSource,
+			avatarLayout: beat.avatarLayout,
+			lowerThirdText: beat.lowerThirdText,
+			kenBurnsMotion: beat.kenBurnsMotion,
+			selectedAssetUrl: beat.selectedAssetUrl,
+			cachedBlobUrl: beat.cachedBlobUrl,
+			mediaType: inferBeatMediaType(beat),
+			startFrame: beat.startFrame,
+			endFrame: beat.endFrame,
+		})),
+	};
+
+	return DocumentaryPropsSchema.parse(rawProps);
+}
