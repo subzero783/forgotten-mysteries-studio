@@ -47,6 +47,7 @@
     "postcss": "8.5.23",
     "prettier": "3.8.1",
     "tailwindcss": "4.2.0",
+    "tsx": "^4.23.16",
     "turbo": "2.11.6",
     "typescript": "5.9.3",
     "typescript-eslint": "8.73.0"
@@ -56,6 +57,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "remotion": "remotion studio",
     "create-snapshot": "bun create-snapshot.ts",
     "render": "remotion render"
