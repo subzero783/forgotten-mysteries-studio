@@ -11,6 +11,7 @@ const nextConfig = {
 			{ protocol: "https", hostname: "**.archive.org" },
 			{ protocol: "https", hostname: "tile.loc.gov" },
 			{ protocol: "https", hostname: "www.loc.gov" },
+			{ protocol: "https", hostname: "**.loc.gov" },
 			{ protocol: "https", hostname: "cdn.pixabay.com" },
 			{ protocol: "https", hostname: "pixabay.com" },
 		],
