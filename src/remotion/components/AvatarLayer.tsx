@@ -1,52 +1,27 @@
 import type React from "react";
-import {
-	AbsoluteFill,
-	interpolate,
-	OffthreadVideo,
-	useCurrentFrame,
-} from "remotion";
+import { OffthreadVideo } from "remotion";
+
+export type ContinuousAvatarMode =
+	| "FULLSCREEN"
+	| "PIP_CORNER"
+	| "HIDDEN_UNDERNEATH";
 
 export interface AvatarLayerProps {
 	src: string;
-	mode: "FULLSCREEN" | "PIP_CORNER";
-	startFrame: number;
-	durationInFrames: number;
+	mode: ContinuousAvatarMode;
 }
 
-export const AvatarLayer: React.FC<AvatarLayerProps> = ({
-	src,
-	mode,
-	startFrame,
-	durationInFrames,
-}) => {
-	const frame = useCurrentFrame();
-	const fadeFrames = Math.min(8, Math.max(1, Math.floor(durationInFrames / 4)));
-	const opacity = interpolate(frame, [0, fadeFrames], [0, 1], {
-		extrapolateLeft: "clamp",
-		extrapolateRight: "clamp",
-	});
+/**
+ * Single continuously-mounted muted HeyGen Avatar video spanning frames 0..end.
+ * Keeping this single <OffthreadVideo> mounted across all beat transitions eliminates
+ * decoder tear-down and black/gray flashes when cutting between Avatar and B-roll.
+ */
+export const AvatarLayer: React.FC<AvatarLayerProps> = ({ src, mode }) => {
+	const isPip = mode === "PIP_CORNER";
+	const zIndex = mode === "PIP_CORNER" ? 30 : mode === "FULLSCREEN" ? 20 : 0;
 
-	if (mode === "FULLSCREEN") {
-		return (
-			<AbsoluteFill style={{ backgroundColor: "#09090b", opacity }}>
-				<OffthreadVideo
-					src={src}
-					startFrom={startFrame}
-					muted
-					style={{
-						width: "100%",
-						height: "100%",
-						objectFit: "cover",
-						filter: "contrast(1.03) saturate(0.95)",
-					}}
-				/>
-			</AbsoluteFill>
-		);
-	}
-
-	return (
-		<div
-			style={{
+	const containerStyle: React.CSSProperties = isPip
+		? {
 				position: "absolute",
 				right: 48,
 				bottom: 48,
@@ -58,19 +33,31 @@ export const AvatarLayer: React.FC<AvatarLayerProps> = ({
 				boxShadow:
 					"0 20px 50px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08) inset",
 				backgroundColor: "#09090b",
-				opacity,
-				zIndex: 20,
-			}}
-		>
+				zIndex,
+			}
+		: {
+				position: "absolute",
+				inset: 0,
+				width: "100%",
+				height: "100%",
+				overflow: "hidden",
+				backgroundColor: "#09090b",
+				zIndex,
+			};
+
+	return (
+		<div style={containerStyle}>
 			<OffthreadVideo
 				src={src}
-				startFrom={startFrame}
 				muted
+				pauseWhenBuffering
 				style={{
 					width: "100%",
 					height: "100%",
 					objectFit: "cover",
-					filter: "contrast(1.04) saturate(0.95)",
+					filter: isPip
+						? "contrast(1.04) saturate(0.95)"
+						: "contrast(1.03) saturate(0.95)",
 				}}
 			/>
 		</div>

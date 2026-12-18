@@ -32,6 +32,7 @@ const defaultDocumentaryProps: DocumentaryProps = {
 			selectedAssetUrl: null,
 			cachedBlobUrl: null,
 			mediaType: "image",
+			mediaStartSeconds: 0,
 			startFrame: 0,
 			endFrame: 300,
 		},

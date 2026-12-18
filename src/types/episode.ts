@@ -41,6 +41,8 @@ export interface EpisodeBeatDTO {
 	candidates: ArchivalCandidate[];
 	selectedAssetUrl: string | null;
 	cachedBlobUrl: string | null;
+	mediaStartSeconds?: number;
+	uploadedMediaType?: "image" | "video" | null;
 	startFrame: number;
 	endFrame: number;
 }

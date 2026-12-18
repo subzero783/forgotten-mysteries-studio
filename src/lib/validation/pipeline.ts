@@ -4,6 +4,8 @@ export const VisualSourceSchema = z.enum([
 	"AVATAR",
 	"ARCHIVAL_VIDEO",
 	"ARCHIVAL_IMAGE",
+	"UPLOADED_MEDIA",
+	"AI_IMAGE",
 	"GOOGLE_FLOW_HERO",
 ]);
 export type VisualSource = z.infer<typeof VisualSourceSchema>;
@@ -63,7 +65,7 @@ export const Step4BeatSchema = z
 		avatarLayout: AvatarLayoutSchema,
 		lowerThirdText: z.string().trim().nullable(),
 		archivalSearch: ArchivalSearchSchema.nullable(),
-		kenBurnsMotion: KenBurnsMotionSchema,
+		kenBurnsMotion: KenBurnsMotionSchema.default("STATIC"),
 		googleFlow: GoogleFlowPromptSchema.nullable(),
 	})
 	.superRefine((beat, ctx) => {

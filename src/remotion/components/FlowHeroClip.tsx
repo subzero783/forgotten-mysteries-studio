@@ -4,25 +4,30 @@ import {
 	interpolate,
 	OffthreadVideo,
 	useCurrentFrame,
+	useVideoConfig,
 } from "remotion";
 
 export interface FlowHeroClipProps {
 	src: string | null;
 	durationInFrames: number;
 	sectionName: string;
+	mediaStartSeconds?: number;
 }
 
 export const FlowHeroClip: React.FC<FlowHeroClipProps> = ({
 	src,
 	durationInFrames,
 	sectionName,
+	mediaStartSeconds = 0,
 }) => {
 	const frame = useCurrentFrame();
+	const { fps } = useVideoConfig();
 	const fadeFrames = Math.min(8, Math.max(1, Math.floor(durationInFrames / 4)));
 	const opacity = interpolate(frame, [0, fadeFrames], [0, 1], {
 		extrapolateLeft: "clamp",
 		extrapolateRight: "clamp",
 	});
+	const startFrom = Math.max(0, Math.round((mediaStartSeconds ?? 0) * fps));
 
 	if (!src) {
 		return (
@@ -54,7 +59,9 @@ export const FlowHeroClip: React.FC<FlowHeroClipProps> = ({
 		>
 			<OffthreadVideo
 				src={src}
+				startFrom={startFrom}
 				muted
+				pauseWhenBuffering
 				style={{
 					width: "100%",
 					height: "100%",

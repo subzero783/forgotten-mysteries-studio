@@ -31,6 +31,8 @@ export interface IEpisodeBeat {
 	candidates: ArchivalCandidate[];
 	selectedAssetUrl: string | null;
 	cachedBlobUrl: string | null;
+	mediaStartSeconds: number;
+	uploadedMediaType: "image" | "video" | null;
 	startFrame: number;
 	endFrame: number;
 }
@@ -135,6 +137,8 @@ const BeatSchema = new Schema<IEpisodeBeat>(
 				"AVATAR",
 				"ARCHIVAL_VIDEO",
 				"ARCHIVAL_IMAGE",
+				"UPLOADED_MEDIA",
+				"AI_IMAGE",
 				"GOOGLE_FLOW_HERO",
 			],
 			required: true,
@@ -155,12 +159,18 @@ const BeatSchema = new Schema<IEpisodeBeat>(
 				"PAN_RIGHT",
 				"STATIC",
 			],
-			required: true,
+			default: "STATIC",
 		},
 		googleFlow: { type: GoogleFlowSchema, default: null },
 		candidates: { type: [ArchivalCandidateSchema], default: [] },
 		selectedAssetUrl: { type: String, default: null },
 		cachedBlobUrl: { type: String, default: null },
+		mediaStartSeconds: { type: Number, default: 0 },
+		uploadedMediaType: {
+			type: String,
+			enum: ["image", "video", null],
+			default: null,
+		},
 		startFrame: { type: Number, default: 0 },
 		endFrame: { type: Number, default: 0 },
 	},

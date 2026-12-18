@@ -159,11 +159,29 @@ export async function PATCH(req: Request, context: RouteContext) {
 			if (fields.cachedBlobUrl !== undefined) {
 				targetBeat.cachedBlobUrl = fields.cachedBlobUrl;
 			}
+			if (fields.mediaStartSeconds !== undefined) {
+				targetBeat.mediaStartSeconds = fields.mediaStartSeconds;
+			}
+			if (fields.uploadedMediaType !== undefined) {
+				targetBeat.uploadedMediaType = fields.uploadedMediaType;
+			}
 			if (fields.startFrame !== undefined) {
 				targetBeat.startFrame = fields.startFrame;
 			}
 			if (fields.endFrame !== undefined) {
 				targetBeat.endFrame = fields.endFrame;
+			}
+		}
+
+		if (data.bulkBeatAction === "SET_ALL_STATIC") {
+			for (const beat of episode.beats) {
+				beat.kenBurnsMotion = "STATIC";
+			}
+		} else if (data.bulkBeatAction === "RESET_ALL_AVATAR") {
+			for (const beat of episode.beats) {
+				beat.visualSource = "AVATAR";
+				beat.avatarLayout = "FULLSCREEN";
+				beat.kenBurnsMotion = "STATIC";
 			}
 		}
 

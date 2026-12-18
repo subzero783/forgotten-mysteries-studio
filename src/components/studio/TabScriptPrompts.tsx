@@ -74,7 +74,9 @@ export function TabScriptPrompts({
 			(b) => b.visualSource === "AVATAR",
 		).length;
 		const flowCount = episode.beats.filter(
-			(b) => b.visualSource === "GOOGLE_FLOW_HERO",
+			(b) =>
+				b.visualSource === "GOOGLE_FLOW_HERO" ||
+				b.visualSource === "AI_IMAGE",
 		).length;
 
 		return {

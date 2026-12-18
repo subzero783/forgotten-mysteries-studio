@@ -51,6 +51,8 @@ export const BeatUpdateSchema = z.object({
 	candidates: z.array(ArchivalCandidateSchema).optional(),
 	selectedAssetUrl: z.string().url().nullable().optional(),
 	cachedBlobUrl: z.string().url().nullable().optional(),
+	mediaStartSeconds: z.number().min(0).optional(),
+	uploadedMediaType: z.enum(["image", "video"]).nullable().optional(),
 	startFrame: z.number().int().nonnegative().optional(),
 	endFrame: z.number().int().nonnegative().optional(),
 });
@@ -79,6 +81,9 @@ export const UpdateEpisodeSchema = z
 			})
 			.optional(),
 		beatUpdate: BeatUpdateSchema.optional(),
+		bulkBeatAction: z
+			.enum(["SET_ALL_STATIC", "RESET_ALL_AVATAR"])
+			.optional(),
 	})
 	.refine((data) => Object.keys(data).length > 0, {
 		message: "At least one field must be provided for update",

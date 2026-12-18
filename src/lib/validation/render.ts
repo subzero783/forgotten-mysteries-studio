@@ -20,10 +20,11 @@ export const DocumentaryBeatPropSchema = z.object({
 	visualSource: VisualSourceSchema,
 	avatarLayout: AvatarLayoutSchema,
 	lowerThirdText: z.string().nullable(),
-	kenBurnsMotion: KenBurnsMotionSchema,
+	kenBurnsMotion: KenBurnsMotionSchema.default("STATIC"),
 	selectedAssetUrl: z.string().url().nullable(),
 	cachedBlobUrl: z.string().url().nullable(),
 	mediaType: z.enum(["image", "video"]).optional(),
+	mediaStartSeconds: z.number().min(0).optional().default(0),
 	startFrame: z.number().int().nonnegative(),
 	endFrame: z.number().int().positive(),
 });
@@ -91,7 +92,13 @@ export interface ReadinessEpisodeInput {
 		narratorText: string;
 		sfxCue: string | null;
 		mood: string;
-		visualSource: "AVATAR" | "ARCHIVAL_VIDEO" | "ARCHIVAL_IMAGE" | "GOOGLE_FLOW_HERO";
+		visualSource:
+			| "AVATAR"
+			| "ARCHIVAL_VIDEO"
+			| "ARCHIVAL_IMAGE"
+			| "UPLOADED_MEDIA"
+			| "AI_IMAGE"
+			| "GOOGLE_FLOW_HERO";
 		avatarLayout: "FULLSCREEN" | "PIP_CORNER" | "NONE";
 		lowerThirdText: string | null;
 		kenBurnsMotion:
@@ -103,6 +110,8 @@ export interface ReadinessEpisodeInput {
 		candidates?: Array<{ url: string; mediaType: "image" | "video" }>;
 		selectedAssetUrl: string | null;
 		cachedBlobUrl: string | null;
+		mediaStartSeconds?: number;
+		uploadedMediaType?: "image" | "video" | null;
 		startFrame: number;
 		endFrame: number;
 	}>;
@@ -171,10 +180,24 @@ export function validateEpisodeRenderReadiness(
 		}
 
 		const effectiveAsset = beat.cachedBlobUrl ?? beat.selectedAssetUrl;
-		if (beat.visualSource === "GOOGLE_FLOW_HERO") {
+		if (beat.visualSource === "AVATAR") {
+			// Avatar-only beats never require an external visual asset
+		} else if (beat.visualSource === "GOOGLE_FLOW_HERO") {
 			if (!isHttpsUrl(effectiveAsset)) {
 				issues.push(
 					`Google Flow Hero beat #${beat.beatIndex} ("${beat.sectionName}") is missing an uploaded .mp4 clip.`,
+				);
+			}
+		} else if (beat.visualSource === "UPLOADED_MEDIA") {
+			if (!isHttpsUrl(effectiveAsset)) {
+				issues.push(
+					`Uploaded Media beat #${beat.beatIndex} ("${beat.sectionName}") is missing an uploaded image or video.`,
+				);
+			}
+		} else if (beat.visualSource === "AI_IMAGE") {
+			if (!isHttpsUrl(effectiveAsset)) {
+				issues.push(
+					`AI Image beat #${beat.beatIndex} ("${beat.sectionName}") has no generated Nano Banana 3 image yet.`,
 				);
 			}
 		} else if (
@@ -204,6 +227,9 @@ export function validateEpisodeRenderReadiness(
 function inferBeatMediaType(
 	beat: ReadinessEpisodeInput["beats"][number],
 ): "image" | "video" {
+	if (beat.uploadedMediaType === "video" || beat.uploadedMediaType === "image") {
+		return beat.uploadedMediaType;
+	}
 	if (beat.visualSource === "GOOGLE_FLOW_HERO") return "video";
 	const url = beat.cachedBlobUrl ?? beat.selectedAssetUrl ?? "";
 	const matchedCandidate = beat.candidates?.find(
@@ -214,6 +240,9 @@ function inferBeatMediaType(
 	const lower = url.toLowerCase();
 	if (lower.includes(".mp4") || lower.includes(".webm") || lower.includes(".mov")) {
 		return "video";
+	}
+	if (beat.visualSource === "AI_IMAGE") {
+		return "image";
 	}
 	if (beat.visualSource === "ARCHIVAL_VIDEO") {
 		// LoC/Wikimedia may serve high-res stills even when Step 4 requested video
@@ -262,10 +291,11 @@ export function buildDocumentaryPropsFromEpisode(
 			visualSource: beat.visualSource,
 			avatarLayout: beat.avatarLayout,
 			lowerThirdText: beat.lowerThirdText,
-			kenBurnsMotion: beat.kenBurnsMotion,
+			kenBurnsMotion: beat.kenBurnsMotion ?? "STATIC",
 			selectedAssetUrl: beat.selectedAssetUrl,
 			cachedBlobUrl: beat.cachedBlobUrl,
 			mediaType: inferBeatMediaType(beat),
+			mediaStartSeconds: beat.mediaStartSeconds ?? 0,
 			startFrame: beat.startFrame,
 			endFrame: beat.endFrame,
 		})),

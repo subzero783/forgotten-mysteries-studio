@@ -8,10 +8,19 @@ import { Episode, type IEpisodeBeat } from "@/models/Episode";
 
 export const maxDuration = 300;
 
+const ArchivalRepoKeySchema = z.enum([
+	"WIKIMEDIA",
+	"LOC",
+	"INTERNET_ARCHIVE",
+	"PIXABAY",
+]);
+
 const FetchArchivalRequestSchema = z.object({
 	beatIndex: z.number().int().nonnegative().optional(),
 	customQuery: z.string().trim().min(1).max(200).optional(),
 	preferredRepo: PreferredRepoSchema.optional(),
+	repos: z.array(ArchivalRepoKeySchema).min(1).optional(),
+	mediaType: z.enum(["image", "video"]).optional(),
 	limit: z.number().int().min(1).max(16).optional().default(8),
 });
 
@@ -68,7 +77,14 @@ export async function POST(req: Request, context: RouteContext) {
 			);
 		}
 
-		const { beatIndex, customQuery, preferredRepo, limit } = parsedReq.data;
+		const {
+			beatIndex,
+			customQuery,
+			preferredRepo,
+			repos,
+			mediaType: requestedMediaType,
+			limit,
+		} = parsedReq.data;
 
 		let targetBeats: IEpisodeBeat[];
 		if (beatIndex !== undefined) {
@@ -114,7 +130,8 @@ export async function POST(req: Request, context: RouteContext) {
 			const outcomes = await Promise.all(
 				batch.map(async (beat) => {
 					const mediaType =
-						beat.visualSource === "ARCHIVAL_VIDEO" ? "video" : "image";
+						requestedMediaType ??
+						(beat.visualSource === "ARCHIVAL_VIDEO" ? "video" : "image");
 					const primaryQuery =
 						customQuery ??
 						beat.archivalSearch?.primaryQuery ??
@@ -129,6 +146,7 @@ export async function POST(req: Request, context: RouteContext) {
 						primaryQuery,
 						fallbackQuery,
 						preferredRepo: repo,
+						repos,
 						mediaType,
 						limit,
 					});
@@ -136,7 +154,12 @@ export async function POST(req: Request, context: RouteContext) {
 					beat.candidates = result.candidates;
 
 					let autoSelected = false;
-					if (beat.selectedAssetUrl === null && result.candidates.length > 0) {
+					if (
+						beat.selectedAssetUrl === null &&
+						result.candidates.length > 0 &&
+						(beat.visualSource === "ARCHIVAL_IMAGE" ||
+							beat.visualSource === "ARCHIVAL_VIDEO")
+					) {
 						beat.selectedAssetUrl = result.candidates[0].url;
 						autoSelected = true;
 					}

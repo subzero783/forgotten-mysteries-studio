@@ -179,6 +179,7 @@ describe("searchArchivalMedia", () => {
 		const result = await searchArchivalMedia({
 			primaryQuery: "abandoned archive",
 			preferredRepo: "INTERNET_ARCHIVE",
+			repos: ["INTERNET_ARCHIVE", "LOC", "PIXABAY"],
 			mediaType: "image",
 			timeoutMs: 60,
 			providers: {
@@ -202,5 +203,52 @@ describe("searchArchivalMedia", () => {
 				(e) => e.repo === "LOC" && /503/.test(e.message),
 			),
 		);
+	});
+
+	it("excludes PIXABAY by default on historical searches unless explicitly selected in repos", async () => {
+		let pixabayCalled = false;
+		const mockPixabay: ArchivalProviderFn = async () => {
+			pixabayCalled = true;
+			return [
+				makeCandidate({
+					url: "https://cdn.pixabay.com/stock.jpg",
+					sourceRepo: "PIXABAY",
+				}),
+			];
+		};
+		const mockWikimedia: ArchivalProviderFn = async () => [
+			makeCandidate({
+				url: "https://upload.wikimedia.org/historical.jpg",
+				sourceRepo: "WIKIMEDIA",
+			}),
+		];
+
+		const defaultRes = await searchArchivalMedia({
+			primaryQuery: "Camp Century Greenland radar",
+			preferredRepo: "ANY",
+			mediaType: "image",
+			providers: {
+				WIKIMEDIA: mockWikimedia,
+				PIXABAY: mockPixabay,
+			},
+		});
+
+		assert.equal(pixabayCalled, false);
+		assert.equal(defaultRes.candidates.length, 1);
+		assert.equal(defaultRes.candidates[0].sourceRepo, "WIKIMEDIA");
+
+		const explicitRes = await searchArchivalMedia({
+			primaryQuery: "arctic storm",
+			repos: ["PIXABAY"],
+			mediaType: "image",
+			providers: {
+				WIKIMEDIA: mockWikimedia,
+				PIXABAY: mockPixabay,
+			},
+		});
+
+		assert.equal(pixabayCalled, true);
+		assert.equal(explicitRes.candidates.length, 1);
+		assert.equal(explicitRes.candidates[0].sourceRepo, "PIXABAY");
 	});
 });

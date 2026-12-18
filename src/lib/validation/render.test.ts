@@ -132,4 +132,31 @@ describe("validateEpisodeRenderReadiness", () => {
 		assert.equal(readiness.ready, false);
 		assert.ok(readiness.issues.some((msg) => /Google Flow Hero/i.test(msg)));
 	});
+
+	it("validates AI_IMAGE and UPLOADED_MEDIA asset readiness while allowing AVATAR without assets", () => {
+		const episode = makeReadyEpisode();
+		episode.beats[1].visualSource = "AI_IMAGE";
+		episode.beats[1].selectedAssetUrl = null;
+		episode.beats[1].cachedBlobUrl = null;
+		episode.beats[2].visualSource = "UPLOADED_MEDIA";
+		episode.beats[2].selectedAssetUrl = null;
+		episode.beats[2].cachedBlobUrl = null;
+
+		const failing = validateEpisodeRenderReadiness(episode);
+		assert.equal(failing.ready, false);
+		assert.ok(failing.issues.some((msg) => /Nano Banana 3/i.test(msg)));
+		assert.ok(failing.issues.some((msg) => /Uploaded Media/i.test(msg)));
+
+		episode.beats[1].cachedBlobUrl =
+			"https://abc.public.blob.vercel-storage.com/nb3-beat-1.png";
+		episode.beats[2].cachedBlobUrl =
+			"https://abc.public.blob.vercel-storage.com/upload-beat-2.mp4";
+		episode.beats[2].uploadedMediaType = "video";
+
+		const passing = validateEpisodeRenderReadiness(episode);
+		assert.equal(passing.ready, true);
+		const props = buildDocumentaryPropsFromEpisode(episode);
+		assert.equal(props.beats[1].mediaType, "image");
+		assert.equal(props.beats[2].mediaType, "video");
+	});
 });

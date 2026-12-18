@@ -27,6 +27,7 @@ export interface OrchestratedArchivalSearchParams {
 	primaryQuery: string;
 	fallbackQuery?: string;
 	preferredRepo?: PreferredRepo;
+	repos?: ArchivalRepoKey[];
 	mediaType: ArchivalMediaType;
 	limit?: number;
 	minPrimaryResults?: number;
@@ -40,14 +41,32 @@ export interface OrchestratedArchivalSearchResult {
 	errors: Array<{ repo: ArchivalRepoKey; message: string }>;
 }
 
+/**
+ * Returns the ordered archival repositories to query.
+ * When `explicitRepos` is omitted, historical searches prioritize WIKIMEDIA, LOC,
+ * and INTERNET_ARCHIVE and exclude PIXABAY unless `preferredRepo === "PIXABAY"`
+ * or the producer explicitly includes "PIXABAY" in `explicitRepos`.
+ */
 export function getOrderedRepos(
 	preferredRepo: PreferredRepo = "ANY",
 	mediaType: ArchivalMediaType = "image",
+	explicitRepos?: ArchivalRepoKey[],
 ): ArchivalRepoKey[] {
+	if (explicitRepos && explicitRepos.length > 0) {
+		const unique = Array.from(new Set(explicitRepos));
+		if (preferredRepo !== "ANY" && unique.includes(preferredRepo)) {
+			return [
+				preferredRepo,
+				...unique.filter((repo) => repo !== preferredRepo),
+			];
+		}
+		return unique;
+	}
+
 	const baseOrder: ArchivalRepoKey[] =
 		mediaType === "video"
-			? ["INTERNET_ARCHIVE", "PIXABAY", "WIKIMEDIA", "LOC"]
-			: ["WIKIMEDIA", "LOC", "INTERNET_ARCHIVE", "PIXABAY"];
+			? ["INTERNET_ARCHIVE", "WIKIMEDIA", "LOC"]
+			: ["WIKIMEDIA", "LOC", "INTERNET_ARCHIVE"];
 
 	if (preferredRepo === "ANY") {
 		return baseOrder;
@@ -184,6 +203,7 @@ export async function searchArchivalMedia({
 	primaryQuery,
 	fallbackQuery,
 	preferredRepo = "ANY",
+	repos,
 	mediaType,
 	limit = 8,
 	minPrimaryResults = 3,
@@ -197,7 +217,7 @@ export async function searchArchivalMedia({
 		return { candidates: [], usedFallback: false, errors: [] };
 	}
 
-	const orderedRepos = getOrderedRepos(preferredRepo, mediaType);
+	const orderedRepos = getOrderedRepos(preferredRepo, mediaType, repos);
 	const perProviderLimit = Math.max(4, Math.ceil(limit / 2));
 
 	const primaryRun = cleanedPrimary

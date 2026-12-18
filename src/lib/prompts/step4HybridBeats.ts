@@ -33,7 +33,7 @@ JSON SCHEMA FOR EACH BEAT:
     "fallbackQuery": "Broader era/institution query",
     "preferredRepo": "INTERNET_ARCHIVE | WIKIMEDIA | LOC | PIXABAY | ANY"
   },
-  "kenBurnsMotion": "SLOW_ZOOM_IN | SLOW_ZOOM_OUT | PAN_LEFT | PAN_RIGHT | STATIC",
+  "kenBurnsMotion": "STATIC | SLOW_ZOOM_IN | SLOW_ZOOM_OUT | PAN_LEFT | PAN_RIGHT (always default to STATIC unless subtle motion is specifically needed)",
   "googleFlow": {
     "imagePrompt": "Detailed 16:9 35mm documentary prompt with NO readable text (ONLY populate if visualSource is GOOGLE_FLOW_HERO, else null)",
     "animationPrompt": "Subtle mood-matched camera/ambient motion tailored to scene mood—never generic slow pan right for every shot (ONLY populate if visualSource is GOOGLE_FLOW_HERO, else null)"

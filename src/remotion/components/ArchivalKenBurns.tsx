@@ -5,6 +5,7 @@ import {
 	interpolate,
 	OffthreadVideo,
 	useCurrentFrame,
+	useVideoConfig,
 } from "remotion";
 import type { KenBurnsMotion } from "@/lib/validation/pipeline";
 
@@ -14,6 +15,7 @@ export interface ArchivalKenBurnsProps {
 	motion: KenBurnsMotion;
 	durationInFrames: number;
 	sectionName: string;
+	mediaStartSeconds?: number;
 }
 
 function getMotionTransform(
@@ -54,7 +56,7 @@ function getMotionTransform(
 		}
 		case "STATIC":
 		default:
-			return "scale(1.02)";
+			return "none";
 	}
 }
 
@@ -64,8 +66,10 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 	motion,
 	durationInFrames,
 	sectionName,
+	mediaStartSeconds = 0,
 }) => {
 	const frame = useCurrentFrame();
+	const { fps } = useVideoConfig();
 	const fadeFrames = Math.min(6, Math.max(1, Math.floor(durationInFrames / 4)));
 	const opacity = interpolate(frame, [0, fadeFrames], [0, 1], {
 		extrapolateLeft: "clamp",
@@ -73,6 +77,7 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 	});
 
 	const transform = getMotionTransform(frame, durationInFrames, motion);
+	const startFrom = Math.max(0, Math.round((mediaStartSeconds ?? 0) * fps));
 
 	if (!src) {
 		return (
@@ -88,7 +93,7 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 					fontSize: 22,
 				}}
 			>
-				<div>Archival Asset Pending · {sectionName}</div>
+				<div>Visual Asset Pending · {sectionName}</div>
 			</AbsoluteFill>
 		);
 	}
@@ -100,7 +105,7 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 		transform,
 		transformOrigin: "center center",
 		filter: "contrast(1.06) brightness(0.92) saturate(0.86)",
-		willChange: "transform",
+		willChange: motion === "STATIC" ? undefined : "transform",
 	};
 
 	return (
@@ -112,9 +117,15 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 			}}
 		>
 			{mediaType === "video" ? (
-				<OffthreadVideo src={src} muted style={sharedStyle} />
+				<OffthreadVideo
+					src={src}
+					startFrom={startFrom}
+					muted
+					pauseWhenBuffering
+					style={sharedStyle}
+				/>
 			) : (
-				<Img src={src} style={sharedStyle} />
+				<Img src={src} pauseWhenLoading style={sharedStyle} />
 			)}
 		</AbsoluteFill>
 	);
