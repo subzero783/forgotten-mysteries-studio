@@ -33,6 +33,8 @@ export interface IEpisodeBeat {
 	cachedBlobUrl: string | null;
 	mediaStartSeconds: number;
 	uploadedMediaType: "image" | "video" | null;
+	overlayStartOffsetSec: number;
+	overlayDurationSec: number | null;
 	startFrame: number;
 	endFrame: number;
 }
@@ -171,6 +173,8 @@ const BeatSchema = new Schema<IEpisodeBeat>(
 			enum: ["image", "video", null],
 			default: null,
 		},
+		overlayStartOffsetSec: { type: Number, default: 0 },
+		overlayDurationSec: { type: Number, default: null },
 		startFrame: { type: Number, default: 0 },
 		endFrame: { type: Number, default: 0 },
 	},

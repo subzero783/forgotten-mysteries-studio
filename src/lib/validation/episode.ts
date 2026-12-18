@@ -53,6 +53,8 @@ export const BeatUpdateSchema = z.object({
 	cachedBlobUrl: z.string().url().nullable().optional(),
 	mediaStartSeconds: z.number().min(0).optional(),
 	uploadedMediaType: z.enum(["image", "video"]).nullable().optional(),
+	overlayStartOffsetSec: z.number().min(0).optional(),
+	overlayDurationSec: z.number().positive().nullable().optional(),
 	startFrame: z.number().int().nonnegative().optional(),
 	endFrame: z.number().int().nonnegative().optional(),
 });

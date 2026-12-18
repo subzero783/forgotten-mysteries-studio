@@ -67,6 +67,8 @@ export const Step4BeatSchema = z
 		archivalSearch: ArchivalSearchSchema.nullable(),
 		kenBurnsMotion: KenBurnsMotionSchema.default("STATIC"),
 		googleFlow: GoogleFlowPromptSchema.nullable(),
+		overlayStartOffsetSec: z.number().min(0).optional(),
+		overlayDurationSec: z.number().positive().nullable().optional(),
 	})
 	.superRefine((beat, ctx) => {
 		if (beat.visualSource === "GOOGLE_FLOW_HERO") {

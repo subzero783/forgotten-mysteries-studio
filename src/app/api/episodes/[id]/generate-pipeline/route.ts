@@ -189,6 +189,8 @@ export async function POST(req: Request, context: RouteContext) {
 				cachedBlobUrl: null,
 				mediaStartSeconds: 0,
 				uploadedMediaType: null,
+				overlayStartOffsetSec: 0,
+				overlayDurationSec: null,
 				startFrame: 0,
 				endFrame: 0,
 			}));

@@ -16,6 +16,7 @@ import {
 	Wand2,
 	X,
 } from "lucide-react";
+import type { ResolvedOverlayWindow } from "@/lib/validation/render";
 import {
 	formatFrameToTimecode,
 	formatSecondsToTimecode,
@@ -51,10 +52,19 @@ const VISUAL_MODE_BUTTONS: Array<{
 export interface BeatCardProps {
 	episodeId: string;
 	beat: EpisodeBeatDTO;
+	overlayWindow: ResolvedOverlayWindow<EpisodeBeatDTO> | null;
 	onEpisodeUpdated: (episode: EpisodeDTO) => void;
 	onError: (message: string) => void;
 	onNotice: (message: string) => void;
 }
+
+const DURATION_PRESETS: Array<{ label: string; value: number | null }> = [
+	{ label: "Match Beat", value: null },
+	{ label: "4s", value: 4 },
+	{ label: "6s", value: 6 },
+	{ label: "8s", value: 8 },
+	{ label: "12s", value: 12 },
+];
 
 function cleanWordToken(raw: string): string {
 	return raw.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "");
@@ -85,6 +95,7 @@ function isBeatVideoAsset(beat: EpisodeBeatDTO): boolean {
 export function BeatCard({
 	episodeId,
 	beat,
+	overlayWindow,
 	onEpisodeUpdated,
 	onError,
 	onNotice,
@@ -125,6 +136,12 @@ export function BeatCard({
 	);
 	const [mediaStartDraft, setMediaStartDraft] = useState(
 		String(beat.mediaStartSeconds ?? 0),
+	);
+	const [overlayDurationDraft, setOverlayDurationDraft] = useState(
+		beat.overlayDurationSec != null ? String(beat.overlayDurationSec) : "",
+	);
+	const [overlayDelayDraft, setOverlayDelayDraft] = useState(
+		String(beat.overlayStartOffsetSec ?? 0),
 	);
 	const [searching, setSearching] = useState(false);
 	const [mirroring, setMirroring] = useState(false);
@@ -386,6 +403,43 @@ export function BeatCard({
 		setMediaStartDraft(String(clamped));
 		await patchBeat({ mediaStartSeconds: clamped });
 	}
+
+	async function handleOverlayDurationPreset(value: number | null) {
+		setOverlayDurationDraft(value != null ? String(value) : "");
+		await patchBeat({ overlayDurationSec: value });
+	}
+
+	async function handleCommitOverlayDuration() {
+		const trimmed = overlayDurationDraft.trim();
+		if (!trimmed) {
+			if (beat.overlayDurationSec != null) {
+				await patchBeat({ overlayDurationSec: null });
+			}
+			return;
+		}
+		const parsed = Number.parseFloat(trimmed);
+		if (Number.isFinite(parsed) && parsed > 0) {
+			const rounded = Math.round(parsed * 10) / 10;
+			setOverlayDurationDraft(String(rounded));
+			await patchBeat({ overlayDurationSec: rounded });
+		}
+	}
+
+	async function handleCommitOverlayDelay() {
+		const trimmed = overlayDelayDraft.trim();
+		const parsed = trimmed ? Number.parseFloat(trimmed) : 0;
+		const clamped =
+			Number.isFinite(parsed) && parsed >= 0
+				? Math.round(parsed * 10) / 10
+				: 0;
+		setOverlayDelayDraft(String(clamped));
+		if (clamped !== (beat.overlayStartOffsetSec ?? 0)) {
+			await patchBeat({ overlayStartOffsetSec: clamped });
+		}
+	}
+
+	const isNonAvatarBeat =
+		beat.visualSource !== "AVATAR" && beat.avatarLayout !== "FULLSCREEN";
 
 	const activeAssetUrl = beat.cachedBlobUrl ?? beat.selectedAssetUrl;
 	const showVideoScrubber =
@@ -652,6 +706,103 @@ export function BeatCard({
 					/>
 				</label>
 			</div>
+
+			{/* On-Screen Duration & Start Delay Control Row (Non-Avatar Beats) */}
+			{isNonAvatarBeat ? (
+				<div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-zinc-800/90 bg-zinc-950/70 px-3.5 py-3 lg:flex-row lg:items-center lg:justify-between">
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+							<Clock className="h-3.5 w-3.5 text-amber-400" />
+							On-Screen Duration:
+						</span>
+
+						<div className="flex flex-wrap items-center gap-1">
+							{DURATION_PRESETS.map((preset) => {
+								const isSelected =
+									(preset.value === null && beat.overlayDurationSec == null) ||
+									(preset.value !== null &&
+										beat.overlayDurationSec === preset.value);
+								return (
+									<button
+										key={preset.label}
+										type="button"
+										onClick={() =>
+											void handleOverlayDurationPreset(preset.value)
+										}
+										className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+											isSelected
+												? "border-amber-500/60 bg-amber-500/15 text-amber-200"
+												: "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+										}`}
+									>
+										{preset.label}
+									</button>
+								);
+							})}
+						</div>
+
+						<div className="flex items-center gap-2 pl-1">
+							<label className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+								<span>Dur(s)</span>
+								<input
+									type="number"
+									min={0.5}
+									step={0.5}
+									placeholder="Auto"
+									value={overlayDurationDraft}
+									onChange={(e) => setOverlayDurationDraft(e.target.value)}
+									onBlur={() => void handleCommitOverlayDuration()}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											void handleCommitOverlayDuration();
+										}
+									}}
+									className="w-16 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/60 focus:outline-none"
+								/>
+							</label>
+
+							<label className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+								<span>Delay(s)</span>
+								<input
+									type="number"
+									min={0}
+									step={0.5}
+									value={overlayDelayDraft}
+									onChange={(e) => setOverlayDelayDraft(e.target.value)}
+									onBlur={() => void handleCommitOverlayDelay()}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											void handleCommitOverlayDelay();
+										}
+									}}
+									className="w-16 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-100 focus:border-amber-500/60 focus:outline-none"
+								/>
+							</label>
+						</div>
+					</div>
+
+					{/* Live Calculated Window Readout */}
+					{overlayWindow ? (
+						<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+							<span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 font-mono text-zinc-300">
+								On screen: {formatFrameToTimecode(overlayWindow.from)} →{" "}
+								{formatFrameToTimecode(overlayWindow.end)} (
+								{(overlayWindow.durationInFrames / 30).toFixed(1)}s)
+							</span>
+							{overlayWindow.extendsPastBeat ? (
+								<span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+									Holds past beat
+								</span>
+							) : null}
+							{overlayWindow.clampedByNextOverlay ? (
+								<span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+									Clamped by next cutaway
+								</span>
+							) : null}
+						</div>
+					) : null}
+				</div>
+			) : null}
 
 			{/* Inline Nano Banana 3 Image Generation Panel */}
 			{showAiPanel ||

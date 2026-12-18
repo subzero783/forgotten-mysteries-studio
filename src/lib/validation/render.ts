@@ -25,6 +25,8 @@ export const DocumentaryBeatPropSchema = z.object({
 	cachedBlobUrl: z.string().url().nullable(),
 	mediaType: z.enum(["image", "video"]).optional(),
 	mediaStartSeconds: z.number().min(0).optional().default(0),
+	overlayStartOffsetSec: z.number().min(0).optional().default(0),
+	overlayDurationSec: z.number().positive().nullable().optional().default(null),
 	startFrame: z.number().int().nonnegative(),
 	endFrame: z.number().int().positive(),
 });
@@ -112,6 +114,8 @@ export interface ReadinessEpisodeInput {
 		cachedBlobUrl: string | null;
 		mediaStartSeconds?: number;
 		uploadedMediaType?: "image" | "video" | null;
+		overlayStartOffsetSec?: number;
+		overlayDurationSec?: number | null;
 		startFrame: number;
 		endFrame: number;
 	}>;
@@ -296,10 +300,119 @@ export function buildDocumentaryPropsFromEpisode(
 			cachedBlobUrl: beat.cachedBlobUrl,
 			mediaType: inferBeatMediaType(beat),
 			mediaStartSeconds: beat.mediaStartSeconds ?? 0,
+			overlayStartOffsetSec: beat.overlayStartOffsetSec ?? 0,
+			overlayDurationSec: beat.overlayDurationSec ?? null,
 			startFrame: beat.startFrame,
 			endFrame: beat.endFrame,
 		})),
 	};
 
 	return DocumentaryPropsSchema.parse(rawProps);
+}
+
+export interface OverlayTimingBeat {
+	beatIndex: number;
+	visualSource: string;
+	avatarLayout: string;
+	selectedAssetUrl: string | null;
+	cachedBlobUrl: string | null;
+	overlayStartOffsetSec?: number;
+	overlayDurationSec?: number | null;
+	startFrame: number;
+	endFrame: number;
+}
+
+export interface ResolvedOverlayWindow<T extends OverlayTimingBeat = DocumentaryBeatProp> {
+	beatIndex: number;
+	from: number;
+	end: number;
+	durationInFrames: number;
+	extendsPastBeat: boolean;
+	clampedByNextOverlay: boolean;
+	beat: T;
+}
+
+/**
+ * Deterministically resolves the exact on-screen frame window [from, end) for every
+ * non-Avatar beat that has an assigned visual asset:
+ * - Applies optional `overlayStartOffsetSec` start delay from `beat.startFrame`.
+ * - Uses `overlayDurationSec` when positive, otherwise matches `beat.endFrame`.
+ * - Clamps `end` to the next non-Avatar overlay's `from` (and `totalFrames`) so an
+ *   extended visual smoothly holds across following AVATAR beats without overlapping
+ *   the next non-Avatar cutaway.
+ */
+export function resolveOverlayWindows<T extends OverlayTimingBeat>(
+	beats: ReadonlyArray<T>,
+	totalFrames: number,
+	fps = DOCUMENTARY_FPS,
+	options?: { includeWithoutAsset?: boolean },
+): ResolvedOverlayWindow<T>[] {
+	if (beats.length === 0 || totalFrames <= 0) {
+		return [];
+	}
+
+	const includeWithoutAsset = options?.includeWithoutAsset ?? false;
+
+	const overlayBeats = [...beats]
+		.filter((beat) => {
+			if (beat.visualSource === "AVATAR" || beat.avatarLayout === "FULLSCREEN") {
+				return false;
+			}
+			if (includeWithoutAsset) return true;
+			return Boolean(beat.cachedBlobUrl ?? beat.selectedAssetUrl);
+		})
+		.sort((a, b) =>
+			a.startFrame !== b.startFrame
+				? a.startFrame - b.startFrame
+				: a.beatIndex - b.beatIndex,
+		);
+
+	if (overlayBeats.length === 0) {
+		return [];
+	}
+
+	const withFrom = overlayBeats.map((beat) => {
+		const offsetFrames = Math.max(
+			0,
+			Math.round((beat.overlayStartOffsetSec ?? 0) * fps),
+		);
+		const from = Math.min(
+			Math.max(0, totalFrames - 1),
+			Math.max(0, beat.startFrame + offsetFrames),
+		);
+		return { beat, from };
+	});
+
+	// Keep order monotonic by effective `from` in case a start delay pushed a beat later
+	withFrom.sort((a, b) =>
+		a.from !== b.from ? a.from - b.from : a.beat.beatIndex - b.beat.beatIndex,
+	);
+
+	return withFrom.map(({ beat, from }, idx) => {
+		const desiredEnd =
+			beat.overlayDurationSec != null && beat.overlayDurationSec > 0
+				? from + Math.round(beat.overlayDurationSec * fps)
+				: beat.endFrame;
+
+		const nextOverlayFrom =
+			idx + 1 < withFrom.length ? withFrom[idx + 1].from : totalFrames;
+
+		const clampedByNextOverlay =
+			idx + 1 < withFrom.length && desiredEnd > nextOverlayFrom;
+
+		const clampedEnd = Math.min(desiredEnd, nextOverlayFrom, totalFrames);
+		const end = Math.min(totalFrames, Math.max(from + 1, clampedEnd));
+		const durationInFrames = Math.max(1, end - from);
+		const extendsPastBeat = end > beat.endFrame;
+
+		return {
+			beatIndex: beat.beatIndex,
+			from,
+			end,
+			durationInFrames,
+			extendsPastBeat,
+			clampedByNextOverlay,
+			beat,
+		};
+	});
 }

@@ -43,6 +43,8 @@ export interface EpisodeBeatDTO {
 	cachedBlobUrl: string | null;
 	mediaStartSeconds?: number;
 	uploadedMediaType?: "image" | "video" | null;
+	overlayStartOffsetSec?: number;
+	overlayDurationSec?: number | null;
 	startFrame: number;
 	endFrame: number;
 }

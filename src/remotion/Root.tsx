@@ -33,6 +33,8 @@ const defaultDocumentaryProps: DocumentaryProps = {
 			cachedBlobUrl: null,
 			mediaType: "image",
 			mediaStartSeconds: 0,
+			overlayStartOffsetSec: 0,
+			overlayDurationSec: null,
 			startFrame: 0,
 			endFrame: 300,
 		},

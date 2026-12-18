@@ -4,7 +4,9 @@ import {
 	buildDocumentaryPropsFromEpisode,
 	calculateDocumentaryDurationInFrames,
 	DocumentaryPropsSchema,
+	resolveOverlayWindows,
 	validateEpisodeRenderReadiness,
+	type OverlayTimingBeat,
 	type ReadinessEpisodeInput,
 } from "./render";
 
@@ -158,5 +160,105 @@ describe("validateEpisodeRenderReadiness", () => {
 		const props = buildDocumentaryPropsFromEpisode(episode);
 		assert.equal(props.beats[1].mediaType, "image");
 		assert.equal(props.beats[2].mediaType, "video");
+	});
+});
+
+describe("resolveOverlayWindows", () => {
+	const baseBeats: OverlayTimingBeat[] = [
+		{
+			beatIndex: 0,
+			visualSource: "AVATAR",
+			avatarLayout: "FULLSCREEN",
+			selectedAssetUrl: null,
+			cachedBlobUrl: null,
+			startFrame: 0,
+			endFrame: 150, // 0s - 5s
+		},
+		{
+			beatIndex: 1,
+			visualSource: "ARCHIVAL_IMAGE",
+			avatarLayout: "NONE",
+			selectedAssetUrl: "https://upload.wikimedia.org/a.jpg",
+			cachedBlobUrl: "https://blob.example/a.jpg",
+			overlayStartOffsetSec: 0,
+			overlayDurationSec: null,
+			startFrame: 150,
+			endFrame: 390, // 5s - 13s (8s beat)
+		},
+		{
+			beatIndex: 2,
+			visualSource: "AVATAR",
+			avatarLayout: "FULLSCREEN",
+			selectedAssetUrl: null,
+			cachedBlobUrl: null,
+			startFrame: 390,
+			endFrame: 600, // 13s - 20s (7s avatar beat)
+		},
+		{
+			beatIndex: 3,
+			visualSource: "AI_IMAGE",
+			avatarLayout: "PIP_CORNER",
+			selectedAssetUrl: "https://blob.example/nb3.png",
+			cachedBlobUrl: "https://blob.example/nb3.png",
+			overlayStartOffsetSec: 0,
+			overlayDurationSec: null,
+			startFrame: 600,
+			endFrame: 900, // 20s - 30s
+		},
+	];
+
+	it("matches beat startFrame..endFrame by default (Match Beat)", () => {
+		const windows = resolveOverlayWindows(baseBeats, 900, 30);
+		assert.equal(windows.length, 2);
+		assert.equal(windows[0].beatIndex, 1);
+		assert.equal(windows[0].from, 150);
+		assert.equal(windows[0].end, 390);
+		assert.equal(windows[0].durationInFrames, 240);
+		assert.equal(windows[0].extendsPastBeat, false);
+		assert.equal(windows[0].clampedByNextOverlay, false);
+
+		assert.equal(windows[1].beatIndex, 3);
+		assert.equal(windows[1].from, 600);
+		assert.equal(windows[1].end, 900);
+	});
+
+	it("ends early when overlayDurationSec is shorter than the beat", () => {
+		const beats = baseBeats.map((b) =>
+			b.beatIndex === 1 ? { ...b, overlayDurationSec: 4 } : b,
+		);
+		const windows = resolveOverlayWindows(beats, 900, 30);
+		assert.equal(windows[0].from, 150);
+		assert.equal(windows[0].end, 270); // 150 + 4 * 30
+		assert.equal(windows[0].durationInFrames, 120);
+		assert.equal(windows[0].extendsPastBeat, false);
+	});
+
+	it("extends cleanly across subsequent AVATAR beats when overlayDurationSec is longer than the beat", () => {
+		const beats = baseBeats.map((b) =>
+			b.beatIndex === 1 ? { ...b, overlayDurationSec: 12 } : b,
+		);
+		const windows = resolveOverlayWindows(beats, 900, 30);
+		assert.equal(windows[0].from, 150);
+		assert.equal(windows[0].end, 510); // 150 + 12 * 30 (holds 4s into AVATAR beat #2)
+		assert.equal(windows[0].durationInFrames, 360);
+		assert.equal(windows[0].extendsPastBeat, true);
+		assert.equal(windows[0].clampedByNextOverlay, false);
+	});
+
+	it("applies overlayStartOffsetSec delay and clamps automatically before the next non-Avatar cutaway", () => {
+		const beats = baseBeats.map((b) =>
+			b.beatIndex === 1
+				? { ...b, overlayStartOffsetSec: 2, overlayDurationSec: 20 }
+				: b,
+		);
+		// Beat 1 starts at 150 + 60 = 210; desired end = 210 + 600 = 810,
+		// but Beat 3 (next non-Avatar overlay) starts at 600 -> clamped cleanly to 600!
+		const windows = resolveOverlayWindows(beats, 900, 30);
+		assert.equal(windows[0].from, 210);
+		assert.equal(windows[0].end, 600);
+		assert.equal(windows[0].durationInFrames, 390);
+		assert.equal(windows[0].extendsPastBeat, true);
+		assert.equal(windows[0].clampedByNextOverlay, true);
+		assert.ok(windows[0].end <= windows[1].from);
 	});
 });

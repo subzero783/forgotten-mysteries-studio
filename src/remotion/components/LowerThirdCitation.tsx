@@ -11,30 +11,33 @@ export const LowerThirdCitation: React.FC<LowerThirdCitationProps> = ({
 	durationInFrames,
 }) => {
 	const frame = useCurrentFrame();
+	const safeDuration = Math.max(1, Math.floor(durationInFrames));
 
-	const enterDuration = Math.min(14, Math.max(2, Math.floor(durationInFrames / 3)));
-	const exitDuration = Math.min(10, Math.max(2, Math.floor(durationInFrames / 4)));
-	const exitStart = Math.max(enterDuration, durationInFrames - exitDuration);
+	let opacity = 1;
+	let translateX = 0;
 
-	const enterProgress = interpolate(frame, [0, enterDuration], [0, 1], {
-		extrapolateLeft: "clamp",
-		extrapolateRight: "clamp",
-		easing: Easing.out(Easing.cubic),
-	});
+	// Guard interpolate() input ranges so [0, fade, safeDuration - fade, safeDuration]
+	// is always strictly increasing even on very short clips.
+	if (safeDuration >= 4) {
+		const fade = Math.max(1, Math.min(12, Math.floor(safeDuration / 3)));
+		const fadeOutStart = safeDuration - fade;
 
-	const exitProgress = interpolate(
-		frame,
-		[exitStart, durationInFrames],
-		[1, 0],
-		{
+		opacity = interpolate(
+			frame,
+			[0, fade, fadeOutStart, safeDuration],
+			[0, 1, 1, 0],
+			{
+				extrapolateLeft: "clamp",
+				extrapolateRight: "clamp",
+			},
+		);
+
+		translateX = interpolate(frame, [0, fade], [-24, 0], {
 			extrapolateLeft: "clamp",
 			extrapolateRight: "clamp",
-			easing: Easing.in(Easing.cubic),
-		},
-	);
-
-	const opacity = Math.min(enterProgress, exitProgress);
-	const translateX = interpolate(enterProgress, [0, 1], [-28, 0]);
+			easing: Easing.out(Easing.cubic),
+		});
+	}
 
 	return (
 		<div

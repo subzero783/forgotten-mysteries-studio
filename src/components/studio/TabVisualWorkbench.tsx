@@ -8,6 +8,10 @@ import {
 	RotateCcw,
 	Search,
 } from "lucide-react";
+import {
+	resolveOverlayWindows,
+	type ResolvedOverlayWindow,
+} from "@/lib/validation/render";
 import type { EpisodeBeatDTO, EpisodeDTO } from "@/types/episode";
 import { BeatCard } from "./BeatCard";
 
@@ -45,6 +49,22 @@ export function TabVisualWorkbench({
 		() => [...episode.beats].sort((a, b) => a.beatIndex - b.beatIndex),
 		[episode.beats],
 	);
+
+	const overlayWindowMap = useMemo(() => {
+		const totalFrames = sortedBeats.reduce(
+			(maxEnd, b) => (b.endFrame > maxEnd ? b.endFrame : maxEnd),
+			0,
+		);
+		const map = new Map<number, ResolvedOverlayWindow<EpisodeBeatDTO>>();
+		if (totalFrames <= 0) return map;
+		const resolved = resolveOverlayWindows(sortedBeats, totalFrames, 30, {
+			includeWithoutAsset: true,
+		});
+		for (const win of resolved) {
+			map.set(win.beatIndex, win);
+		}
+		return map;
+	}, [sortedBeats]);
 
 	const filterCounts = useMemo(
 		() => ({
@@ -265,6 +285,7 @@ export function TabVisualWorkbench({
 							key={beat.beatIndex}
 							episodeId={episode._id}
 							beat={beat}
+							overlayWindow={overlayWindowMap.get(beat.beatIndex) ?? null}
 							onEpisodeUpdated={onEpisodeUpdated}
 							onError={(msg) => {
 								setNotice(null);

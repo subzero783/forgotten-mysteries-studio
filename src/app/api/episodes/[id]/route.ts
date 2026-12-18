@@ -165,6 +165,12 @@ export async function PATCH(req: Request, context: RouteContext) {
 			if (fields.uploadedMediaType !== undefined) {
 				targetBeat.uploadedMediaType = fields.uploadedMediaType;
 			}
+			if (fields.overlayStartOffsetSec !== undefined) {
+				targetBeat.overlayStartOffsetSec = fields.overlayStartOffsetSec;
+			}
+			if (fields.overlayDurationSec !== undefined) {
+				targetBeat.overlayDurationSec = fields.overlayDurationSec;
+			}
 			if (fields.startFrame !== undefined) {
 				targetBeat.startFrame = fields.startFrame;
 			}
