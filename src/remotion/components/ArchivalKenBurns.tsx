@@ -70,11 +70,6 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 }) => {
 	const frame = useCurrentFrame();
 	const { fps } = useVideoConfig();
-	const fadeFrames = Math.min(6, Math.max(1, Math.floor(durationInFrames / 4)));
-	const opacity = interpolate(frame, [0, fadeFrames], [0, 1], {
-		extrapolateLeft: "clamp",
-		extrapolateRight: "clamp",
-	});
 
 	const transform = getMotionTransform(frame, durationInFrames, motion);
 	const startFrom = Math.max(0, Math.round((mediaStartSeconds ?? 0) * fps));
@@ -111,9 +106,9 @@ export const ArchivalKenBurns: React.FC<ArchivalKenBurnsProps> = ({
 	return (
 		<AbsoluteFill
 			style={{
-				backgroundColor: "#09090b",
+				backgroundColor: "#000000",
 				overflow: "hidden",
-				opacity,
+				opacity: 1,
 			}}
 		>
 			{mediaType === "video" ? (

@@ -1,11 +1,5 @@
 import type React from "react";
-import {
-	AbsoluteFill,
-	interpolate,
-	OffthreadVideo,
-	useCurrentFrame,
-	useVideoConfig,
-} from "remotion";
+import { AbsoluteFill, OffthreadVideo, useVideoConfig } from "remotion";
 
 export interface FlowHeroClipProps {
 	src: string | null;
@@ -16,25 +10,17 @@ export interface FlowHeroClipProps {
 
 export const FlowHeroClip: React.FC<FlowHeroClipProps> = ({
 	src,
-	durationInFrames,
 	sectionName,
 	mediaStartSeconds = 0,
 }) => {
-	const frame = useCurrentFrame();
 	const { fps } = useVideoConfig();
-	const fadeFrames = Math.min(8, Math.max(1, Math.floor(durationInFrames / 4)));
-	const opacity = interpolate(frame, [0, fadeFrames], [0, 1], {
-		extrapolateLeft: "clamp",
-		extrapolateRight: "clamp",
-	});
 	const startFrom = Math.max(0, Math.round((mediaStartSeconds ?? 0) * fps));
 
 	if (!src) {
 		return (
 			<AbsoluteFill
 				style={{
-					background:
-						"radial-gradient(circle at 50% 45%, #1c1917 0%, #09090b 75%)",
+					backgroundColor: "#000000",
 					justifyContent: "center",
 					alignItems: "center",
 					color: "rgba(245, 158, 11, 0.7)",
@@ -52,9 +38,9 @@ export const FlowHeroClip: React.FC<FlowHeroClipProps> = ({
 	return (
 		<AbsoluteFill
 			style={{
-				backgroundColor: "#09090b",
+				backgroundColor: "#000000",
 				overflow: "hidden",
-				opacity,
+				opacity: 1,
 			}}
 		>
 			<OffthreadVideo

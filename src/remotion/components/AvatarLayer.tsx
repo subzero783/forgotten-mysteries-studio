@@ -18,7 +18,8 @@ export interface AvatarLayerProps {
  */
 export const AvatarLayer: React.FC<AvatarLayerProps> = ({ src, mode }) => {
 	const isPip = mode === "PIP_CORNER";
-	const zIndex = mode === "PIP_CORNER" ? 30 : mode === "FULLSCREEN" ? 20 : 0;
+	const isHidden = mode === "HIDDEN_UNDERNEATH";
+	const zIndex = isPip ? 30 : mode === "FULLSCREEN" ? 20 : 0;
 
 	const containerStyle: React.CSSProperties = isPip
 		? {
@@ -32,7 +33,8 @@ export const AvatarLayer: React.FC<AvatarLayerProps> = ({ src, mode }) => {
 				border: "1.5px solid rgba(245, 158, 11, 0.45)",
 				boxShadow:
 					"0 20px 50px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08) inset",
-				backgroundColor: "#09090b",
+				backgroundColor: "#000000",
+				opacity: 1,
 				zIndex,
 			}
 		: {
@@ -41,7 +43,9 @@ export const AvatarLayer: React.FC<AvatarLayerProps> = ({ src, mode }) => {
 				width: "100%",
 				height: "100%",
 				overflow: "hidden",
-				backgroundColor: "#09090b",
+				backgroundColor: "#000000",
+				opacity: isHidden ? 0 : 1,
+				pointerEvents: isHidden ? "none" : undefined,
 				zIndex,
 			};
 
