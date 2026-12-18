@@ -18,7 +18,7 @@ interface RouteContext {
 
 /**
  * POST /api/episodes/[id]/heygen
- * Sanitizes Step 3 narration (if requested or empty) and triggers HeyGen API v2 video generation.
+ * Sanitizes Step 3 narration (if requested or empty) and triggers HeyGen API v3 video creation.
  */
 export async function POST(req: Request, context: RouteContext) {
 	try {
@@ -70,13 +70,13 @@ export async function POST(req: Request, context: RouteContext) {
 			parsedReq.data.voiceId ??
 			episode.heygen.voiceId ??
 			process.env.HEYGEN_DEFAULT_VOICE_ID?.trim() ??
-			"";
+			null;
 
-		if (!avatarId || !voiceId) {
+		if (!avatarId) {
 			return NextResponse.json(
 				{
 					error:
-						"Both avatarId and voiceId are required (provide in request or set HEYGEN_DEFAULT_AVATAR_ID and HEYGEN_DEFAULT_VOICE_ID in .env.local).",
+						"avatarId is required (provide in request or set HEYGEN_DEFAULT_AVATAR_ID in .env.local).",
 				},
 				{ status: 400 },
 			);
@@ -104,13 +104,14 @@ export async function POST(req: Request, context: RouteContext) {
 		const { videoId, callbackUrl } = await createHeyGenVideo({
 			narrationText,
 			avatarId,
-			voiceId,
+			voiceId: voiceId || undefined,
 			episodeId: parsedId.data,
+			episodeTitle: episode.title,
 		});
 
 		episode.heygen.videoId = videoId;
 		episode.heygen.avatarId = avatarId;
-		episode.heygen.voiceId = voiceId;
+		episode.heygen.voiceId = voiceId || null;
 		episode.heygen.status = "PENDING";
 		episode.heygen.videoUrl = null;
 		episode.heygen.blobUrl = null;

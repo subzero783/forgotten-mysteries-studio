@@ -1,10 +1,23 @@
 import crypto from "node:crypto";
+import {
+	HEYGEN_SINGLE_SCENE_MAX_CHARS,
+	HEYGEN_STUDIO_CHUNK_MAX_CHARS,
+	splitScriptIntoChunks,
+} from "./scriptChunker";
+
+export {
+	HEYGEN_SINGLE_SCENE_MAX_CHARS,
+	HEYGEN_STUDIO_CHUNK_MAX_CHARS,
+	splitScriptIntoChunks,
+};
 
 export interface CreateHeyGenVideoParams {
 	narrationText: string;
 	avatarId: string;
-	voiceId: string;
+	voiceId?: string | null;
 	episodeId: string;
+	episodeTitle?: string;
+	engine?: string | null;
 }
 
 export interface CreateHeyGenVideoResult {
@@ -33,11 +46,16 @@ function getHeyGenApiKey(): string {
 
 /**
  * Returns a public HTTPS webhook URL when NEXT_PUBLIC_APP_URL points to a
- * non-localhost HTTPS origin; otherwise null (rely on HeyGen dashboard webhook
- * config or local GET /api/episodes/[id]/heygen manual sync fallback).
+ * non-localhost HTTPS origin; otherwise null (never sends localhost to HeyGen).
  */
-export function resolvePublicHeyGenWebhookUrl(): string | null {
-	const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+export function resolvePublicHeyGenWebhookUrl(
+	appUrlOverride?: string | null,
+): string | null {
+	const appUrl = (
+		appUrlOverride !== undefined
+			? appUrlOverride
+			: process.env.NEXT_PUBLIC_APP_URL
+	)?.trim();
 	if (!appUrl) return null;
 
 	try {
@@ -56,47 +74,107 @@ export function resolvePublicHeyGenWebhookUrl(): string | null {
 }
 
 /**
- * Triggers a 1920x1080 avatar narration video via HeyGen API v2.
+ * Builds the HeyGen API v3 POST /v3/videos request payload.
+ * - Scripts <= 4,500 chars use single-scene "type": "avatar".
+ * - Scripts > 4,500 chars are chunked into <= 4,000-char segments using multi-scene
+ *   "type": "studio" (outputs one seamless .mp4 with a single video_id).
+ * Omits voice_id when unset, omits callback_url on non-HTTPS/localhost origins,
+ * and includes engine only when HEYGEN_ENGINE is set.
  */
-export async function createHeyGenVideo({
-	narrationText,
-	avatarId,
-	voiceId,
-	episodeId,
-}: CreateHeyGenVideoParams): Promise<CreateHeyGenVideoResult> {
-	const apiKey = getHeyGenApiKey();
-	const callbackUrl = resolvePublicHeyGenWebhookUrl();
+export function buildHeyGenV3CreatePayload(
+	params: CreateHeyGenVideoParams,
+	options?: { appUrl?: string | null; envEngine?: string | null },
+): { payload: Record<string, unknown>; callbackUrl: string | null } {
+	const callbackUrl = resolvePublicHeyGenWebhookUrl(options?.appUrl);
+	const resolvedVoiceId = params.voiceId?.trim() || null;
+	const resolvedEngine =
+		params.engine?.trim() ||
+		(options?.envEngine !== undefined
+			? options.envEngine?.trim()
+			: process.env.HEYGEN_ENGINE?.trim()) ||
+		null;
+	const trimmedScript = params.narrationText.trim();
+
+	if (trimmedScript.length > HEYGEN_SINGLE_SCENE_MAX_CHARS) {
+		const chunks = splitScriptIntoChunks(
+			trimmedScript,
+			HEYGEN_STUDIO_CHUNK_MAX_CHARS,
+		);
+
+		const scenes = chunks.map((chunk) => {
+			const input: Record<string, unknown> = {
+				type: "avatar",
+				avatar_id: params.avatarId.trim(),
+				script: chunk,
+			};
+			if (resolvedVoiceId) {
+				input.voice_id = resolvedVoiceId;
+			}
+			if (resolvedEngine) {
+				input.engine = { type: resolvedEngine };
+			}
+			return {
+				type: "avatar_video",
+				input,
+			};
+		});
+
+		const studioPayload: Record<string, unknown> = {
+			type: "studio",
+			resolution: "1080p",
+			aspect_ratio: "16:9",
+			callback_id: params.episodeId,
+			scenes,
+		};
+
+		if (params.episodeTitle?.trim()) {
+			studioPayload.title = params.episodeTitle.trim();
+		}
+		if (callbackUrl) {
+			studioPayload.callback_url = callbackUrl;
+		}
+
+		return { payload: studioPayload, callbackUrl };
+	}
 
 	const payload: Record<string, unknown> = {
-		video_inputs: [
-			{
-				character: {
-					type: "avatar",
-					avatar_id: avatarId,
-					avatar_style: "normal",
-				},
-				voice: {
-					type: "text",
-					input_text: narrationText,
-					voice_id: voiceId,
-				},
-			},
-		],
-		dimension: {
-			width: 1920,
-			height: 1080,
-		},
-		callback_id: episodeId,
+		type: "avatar",
+		avatar_id: params.avatarId.trim(),
+		script: trimmedScript,
+		resolution: "1080p",
+		aspect_ratio: "16:9",
+		callback_id: params.episodeId,
 	};
 
+	if (params.episodeTitle?.trim()) {
+		payload.title = params.episodeTitle.trim();
+	}
+	if (resolvedVoiceId) {
+		payload.voice_id = resolvedVoiceId;
+	}
 	if (callbackUrl) {
 		payload.callback_url = callbackUrl;
 	}
+	if (resolvedEngine) {
+		payload.engine = { type: resolvedEngine };
+	}
 
-	const response = await fetch(`${HEYGEN_API_BASE}/v2/video/generate`, {
+	return { payload, callbackUrl };
+}
+
+/**
+ * Triggers a 1080p 16:9 avatar narration video via HeyGen API v3 (POST /v3/videos).
+ */
+export async function createHeyGenVideo(
+	params: CreateHeyGenVideoParams,
+): Promise<CreateHeyGenVideoResult> {
+	const apiKey = getHeyGenApiKey();
+	const { payload, callbackUrl } = buildHeyGenV3CreatePayload(params);
+
+	const response = await fetch(`${HEYGEN_API_BASE}/v3/videos`, {
 		method: "POST",
 		headers: {
-			"X-Api-Key": apiKey,
+			"x-api-key": apiKey,
 			"Content-Type": "application/json",
 			Accept: "application/json",
 		},
@@ -105,7 +183,8 @@ export async function createHeyGenVideo({
 
 	const rawText = await response.text();
 	let json: {
-		error?: unknown;
+		video_id?: string;
+		error?: { message?: string; code?: string } | string;
 		message?: string;
 		data?: { video_id?: string };
 	} = {};
@@ -116,71 +195,51 @@ export async function createHeyGenVideo({
 	}
 
 	if (!response.ok) {
-		const detail =
+		const errorDetail =
 			(typeof json.message === "string" && json.message) ||
 			(typeof json.error === "string" && json.error) ||
+			(typeof json.error === "object" && json.error?.message) ||
 			rawText.slice(0, 300);
-		throw new Error(`HeyGen v2 generate failed (${response.status}): ${detail}`);
+		throw new Error(
+			`HeyGen v3 video creation failed (${response.status}): ${errorDetail}`,
+		);
 	}
 
-	const videoId = json.data?.video_id?.trim();
+	const videoId = (json.data?.video_id ?? json.video_id)?.trim();
 	if (!videoId) {
 		throw new Error(
-			`HeyGen v2 generate succeeded without returning data.video_id: ${rawText.slice(0, 300)}`,
+			`HeyGen v3 video creation succeeded without returning video_id: ${rawText.slice(0, 300)}`,
 		);
 	}
 
 	return { videoId, callbackUrl };
 }
 
+interface RawHeyGenV3StatusData {
+	status?: string;
+	video_url?: string | null;
+	duration?: number | null;
+	error?: { message?: string; detail?: string } | string | null;
+	failure_message?: string | null;
+	message?: string | null;
+}
+
 /**
- * Fetches current generation status for a HeyGen video (used as manual sync fallback).
+ * Parses a HeyGen v3 GET /v3/videos/{videoId} JSON payload into our normalized status object.
  */
-export async function getHeyGenVideoStatus(
-	videoId: string,
-): Promise<HeyGenVideoStatusResult> {
-	const apiKey = getHeyGenApiKey();
-	const url = `${HEYGEN_API_BASE}/v1/video_status.get?video_id=${encodeURIComponent(videoId)}`;
+export function parseHeyGenV3StatusResponse(json: {
+	data?: RawHeyGenV3StatusData;
+	status?: string;
+	video_url?: string | null;
+	duration?: number | null;
+	error?: { message?: string; detail?: string } | string | null;
+	failure_message?: string | null;
+}): HeyGenVideoStatusResult {
+	const data: RawHeyGenV3StatusData | undefined =
+		json.data ?? (json.status !== undefined ? json : undefined);
 
-	const response = await fetch(url, {
-		method: "GET",
-		headers: {
-			"X-Api-Key": apiKey,
-			Accept: "application/json",
-		},
-		cache: "no-store",
-	});
-
-	const rawText = await response.text();
-	let json: {
-		code?: number;
-		message?: string;
-		data?: {
-			status?: string;
-			video_url?: string | null;
-			duration?: number | null;
-			error?: { message?: string; detail?: string } | string | null;
-		};
-	} = {};
-
-	try {
-		json = JSON.parse(rawText);
-	} catch {
-		// Handled below
-	}
-
-	if (!response.ok) {
-		const detail = json.message || rawText.slice(0, 300);
-		throw new Error(
-			`HeyGen video_status.get failed (${response.status}): ${detail}`,
-		);
-	}
-
-	const data = json.data;
 	if (!data) {
-		throw new Error(
-			`HeyGen video_status.get returned empty data: ${rawText.slice(0, 300)}`,
-		);
+		throw new Error("HeyGen v3 status response returned empty data.");
 	}
 
 	const rawStatus = (data.status ?? "").toLowerCase();
@@ -199,6 +258,17 @@ export async function getHeyGenVideoStatus(
 	} else if (data.error && typeof data.error === "object") {
 		errorMessage =
 			data.error.message || data.error.detail || JSON.stringify(data.error);
+	} else if (
+		typeof data.failure_message === "string" &&
+		data.failure_message.trim().length > 0
+	) {
+		errorMessage = data.failure_message.trim();
+	} else if (
+		status === "FAILED" &&
+		typeof data.message === "string" &&
+		data.message.trim().length > 0
+	) {
+		errorMessage = data.message.trim();
 	}
 
 	const durationSeconds =
@@ -215,6 +285,54 @@ export async function getHeyGenVideoStatus(
 		durationSeconds,
 		error: errorMessage,
 	};
+}
+
+/**
+ * Fetches current generation status for a HeyGen video via API v3 (GET /v3/videos/{videoId}).
+ */
+export async function getHeyGenVideoStatus(
+	videoId: string,
+): Promise<HeyGenVideoStatusResult> {
+	const apiKey = getHeyGenApiKey();
+	const url = `${HEYGEN_API_BASE}/v3/videos/${encodeURIComponent(videoId)}`;
+
+	const response = await fetch(url, {
+		method: "GET",
+		headers: {
+			"x-api-key": apiKey,
+			Accept: "application/json",
+		},
+		cache: "no-store",
+	});
+
+	const rawText = await response.text();
+	let json: {
+		message?: string;
+		data?: RawHeyGenV3StatusData;
+		status?: string;
+		video_url?: string | null;
+		duration?: number | null;
+		error?: { message?: string; detail?: string } | string | null;
+		failure_message?: string | null;
+	} = {};
+
+	try {
+		json = JSON.parse(rawText);
+	} catch {
+		// Handled below
+	}
+
+	if (!response.ok) {
+		const detail =
+			json.message ||
+			(typeof json.error === "string" ? json.error : json.error?.message) ||
+			rawText.slice(0, 300);
+		throw new Error(
+			`HeyGen v3 video status failed (${response.status}): ${detail}`,
+		);
+	}
+
+	return parseHeyGenV3StatusResponse(json);
 }
 
 /**

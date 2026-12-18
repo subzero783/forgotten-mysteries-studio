@@ -26,7 +26,7 @@ flowchart TD
     A["Intake Form (Topic + Source Text)"] --> B["MongoDB: Episode (DRAFT)"]
     B --> C["Step 1-5 LLM Pipeline (/generate-pipeline)"]
     C -->|"Step 1: Research Brief\nStep 2: Outline\nStep 3: Tagged Script\nStep 4: Hybrid Visual Beats JSON\nStep 5: YouTube Metadata JSON"| D["Episode (SCRIPTED)"]
-    D --> E["Sanitize Narration + HeyGen API v2 (/heygen)"]
+    D --> E["Sanitize Narration + HeyGen API v3 (/heygen)"]
     E --> F["Episode (AVATAR_PENDING)"]
     F -->|"HMAC-SHA256 + x-heygen-event-id\nFast 200 + after() Blob copy"| G["HeyGen Webhook (/webhooks/heygen)"]
     G --> H["Episode (AVATAR_READY) + Blob MP4"]
@@ -51,7 +51,7 @@ flowchart TD
 | **Video Engine** | `remotion`, `@remotion/player`, `@remotion/vercel`, `@vercel/sandbox`, `@remotion/media-utils` | Pre-bundled Remotion project uploaded into Vercel Sandbox via `addBundleToSandbox` + `renderMediaOnVercel({ detached: true })` |
 | **Validation** | `zod` | Shared schemas across API routes, LLM structured outputs, Remotion `inputProps`, and webhooks |
 | **LLM** | Google Gemini (`@google/genai`) behind a lightweight `LLMProvider` interface | Single-provider install now, extensible interface for future providers; Zod JSON enforcement + auto-retry |
-| **Avatar** | HeyGen API v2 | Text-to-video avatar generation + HMAC-SHA256 webhook verification + `GET /api/episodes/[id]/heygen` manual sync fallback |
+| **Avatar** | HeyGen API v3 | Text-to-video avatar generation (`POST /v3/videos`, `GET /v3/videos/{id}`) + HMAC-SHA256 webhook verification + `GET /api/episodes/[id]/heygen` manual sync fallback |
 | **Transcription** | Deepgram Nova-3 (`@deepgram/sdk` v5+) | Direct URL-based transcription (`new DeepgramClient()` → `client.listen.v1.media.transcribeUrl({ url }, { model: "nova-3" })`) against HeyGen Vercel Blob URL |
 | **Archival APIs** | Internet Archive, Library of Congress, Wikimedia Commons, Pixabay | Normalized candidate model with attribution & thumbnail metadata; `cachedBlobUrl` mirroring into Vercel Blob satisfies Pixabay's no-hotlinking / 24-hour URL expiry rule |
 
@@ -217,7 +217,7 @@ forgotten-mysteries-studio/
 │   │   └── services/
 │   │       ├── llm.ts                 # Text + Zod-validated structured JSON w/ auto-retry
 │   │       ├── scriptSanitizer.ts     # Strips [SECTION]/[Tone]/[SFX], preserves natural pacing
-│   │       ├── heygen.ts              # HeyGen v2 API client + HMAC verification helper
+│   │       ├── heygen.ts              # HeyGen v3 API client + HMAC verification helper
 │   │       ├── transcribe.ts          # Deepgram Nova-3 / Whisper word-level timestamps
 │   │       ├── alignment.ts           # Deterministic word-to-beat 30fps frame aligner
 │   │       ├── blob.ts                # Vercel Blob mirror & upload helpers
@@ -282,8 +282,8 @@ Converts `step3FullScript` into `cleanNarrationText` for HeyGen:
 
 ### 6.3 HeyGen Integration & Webhook Security
 1. **`POST /api/episodes/[id]/heygen` & `GET /api/episodes/[id]/heygen`:**
-   - `POST` sanitizes `step3FullScript` (or uses user-edited `cleanNarrationText`), calls HeyGen API v2 (`POST https://api.heygen.com/v2/video/generate`) with 1920×1080 dimensions, `avatarId`, `voiceId`, and `callback_id: episode._id.toString()`, stores `heygen.videoId`, sets `heygen.status = 'PENDING'`, and updates `episode.status = 'AVATAR_PENDING'`.
-   - `GET` provides a manual "Sync Status" polling fallback (ideal for local development without webhook tunnels): queries `GET https://api.heygen.com/v1/video_status.get`, mirrors the completed `.mp4` to Vercel Blob if ready, and updates `Episode.heygen` and `Episode.status`.
+   - `POST` sanitizes `step3FullScript` (or uses user-edited `cleanNarrationText`), calls HeyGen API v3 (`POST https://api.heygen.com/v3/videos`) at `1080p` / `16:9` with `avatar_id`, optional `voice_id`, `title`, optional `engine` (`HEYGEN_ENGINE`), and `callback_id: episode._id.toString()`, stores `heygen.videoId`, sets `heygen.status = 'PENDING'`, and updates `episode.status = 'AVATAR_PENDING'`.
+   - `GET` provides a manual "Sync Status" polling fallback (ideal for local development without webhook tunnels): queries `GET https://api.heygen.com/v3/videos/{videoId}`, mirrors the completed `.mp4` to Vercel Blob if ready, and updates `Episode.heygen` and `Episode.status`.
 2. **`POST /api/webhooks/heygen` (`export const maxDuration = 300;`):**
    - Configured with `export const maxDuration = 300;` so `after()` has ample time to stream large HeyGen `.mp4` files to Vercel Blob without timing out.
    - Reads **raw body bytes** (`Buffer.from(await req.arrayBuffer())`) prior to JSON parsing.
@@ -377,11 +377,12 @@ BLOB_READ_WRITE_TOKEN=vercel_blob_rw_...
 GEMINI_API_KEY=...
 GEMINI_MODEL=gemini-2.5-pro
 
-# HeyGen API v2 & Webhooks
+# HeyGen API v3 & Webhooks
 HEYGEN_API_KEY=...
 HEYGEN_WEBHOOK_SECRET=whsec_...
 HEYGEN_DEFAULT_AVATAR_ID=...
-HEYGEN_DEFAULT_VOICE_ID=...
+HEYGEN_DEFAULT_VOICE_ID=
+# HEYGEN_ENGINE=
 
 # Speech-to-Text Alignment (Deepgram Nova-3 URL-based transcription)
 DEEPGRAM_API_KEY=...

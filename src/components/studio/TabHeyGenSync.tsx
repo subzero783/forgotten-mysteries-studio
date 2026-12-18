@@ -12,6 +12,11 @@ import {
 	Wand2,
 } from "lucide-react";
 import {
+	HEYGEN_SINGLE_SCENE_MAX_CHARS,
+	HEYGEN_STUDIO_CHUNK_MAX_CHARS,
+	splitScriptIntoChunks,
+} from "@/lib/services/scriptChunker";
+import {
 	formatSecondsToTimecode,
 	type EpisodeDTO,
 } from "@/types/episode";
@@ -53,6 +58,15 @@ export function TabHeyGenSync({
 		const trimmed = cleanNarration.trim();
 		return trimmed ? trimmed.split(/\s+/).length : 0;
 	}, [cleanNarration]);
+
+	const charCount = cleanNarration.trim().length;
+	const studioSceneCount = useMemo(() => {
+		if (charCount <= HEYGEN_SINGLE_SCENE_MAX_CHARS) return 1;
+		return splitScriptIntoChunks(
+			cleanNarration,
+			HEYGEN_STUDIO_CHUNK_MAX_CHARS,
+		).length;
+	}, [charCount, cleanNarration]);
 
 	const estRuntimeSeconds = Math.round((wordCount / 145) * 60);
 
@@ -148,7 +162,7 @@ export function TabHeyGenSync({
 			onEpisodeUpdated(data.episode);
 			setResanitize(false);
 			setNotice(
-				`HeyGen v2 job submitted (videoId: ${data.videoId ?? "pending"}). Use "Sync Status" locally or wait for the webhook.`,
+				`HeyGen v3 job submitted (videoId: ${data.videoId ?? "pending"}). Use "Sync Status" locally or wait for the webhook.`,
 			);
 		} catch (err) {
 			setError(
@@ -249,12 +263,20 @@ export function TabHeyGenSync({
 							<h2 className="text-sm font-semibold text-zinc-100">
 								Sanitized Narration for HeyGen TTS
 							</h2>
-							<p className="text-xs text-zinc-400">
-								{wordCount.toLocaleString()} words · Est. runtime{" "}
-								<strong className="text-zinc-200">
-									{formatSecondsToTimecode(estRuntimeSeconds)}
-								</strong>
-							</p>
+							<div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+								<span>
+									{wordCount.toLocaleString()} words ·{" "}
+									{charCount.toLocaleString()} chars · Est. runtime{" "}
+									<strong className="text-zinc-200">
+										{formatSecondsToTimecode(estRuntimeSeconds)}
+									</strong>
+								</span>
+								{charCount > HEYGEN_SINGLE_SCENE_MAX_CHARS ? (
+									<span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+										Multi-scene Studio ({studioSceneCount} scenes)
+									</span>
+								) : null}
+							</div>
 						</div>
 						<button
 							type="button"
